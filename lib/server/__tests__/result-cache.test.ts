@@ -13,6 +13,22 @@ describe("createResultCache", () => {
     expect(cache.get("a")).toBeUndefined();
   });
 
+  it("入れていないキーを引いても件数は増えない", () => {
+    const cache = createResultCache<number>(2);
+    cache.get("a");
+    expect(cache.size()).toBe(0);
+  });
+
+  it("同じキーに入れ直したエントリは捨てられにくくなる", () => {
+    const cache = createResultCache<number>(2);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    cache.set("a", 10); // "a" を入れ直したので、次に落ちるのは "b"
+    cache.set("c", 3);
+    expect(cache.get("a")).toBe(10);
+    expect(cache.get("b")).toBeUndefined();
+  });
+
   it("上限を超えたら最も長く使われていないエントリを捨てる", () => {
     const cache = createResultCache<number>(2);
     cache.set("a", 1);

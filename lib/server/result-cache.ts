@@ -23,10 +23,10 @@ export function createResultCache<T>(maxEntries: number): ResultCache<T> {
     set(key, value) {
       entries.delete(key);
       entries.set(key, value);
-      while (entries.size > maxEntries) {
-        const oldest = entries.keys().next();
-        if (oldest.done) break;
-        entries.delete(oldest.value);
+      // 反復中に消しても Map の反復は壊れない
+      for (const oldest of entries.keys()) {
+        if (entries.size <= maxEntries) break;
+        entries.delete(oldest);
       }
     },
     size: () => entries.size,

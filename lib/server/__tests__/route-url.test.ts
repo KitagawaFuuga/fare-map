@@ -103,4 +103,91 @@ describe("buildRouteUrl", () => {
     expect(url).toContain("google.com/maps/dir");
     expect(url).toContain("travelmode=transit");
   });
+
+  const GOOGLE_URL =
+    "https://www.google.com/maps/dir/?api=1&origin=%E6%96%B0%E5%AE%BF%E9%A7%85&destination=%E9%AB%98%E5%B0%BE%E9%A7%85&travelmode=transit";
+
+  function stubEkispert(ok: boolean, body: unknown) {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok,
+      json: () => Promise.resolve(body),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("Google マップのリンクは api=1 と駅付きの発着を含む完全な URL になる", async () => {
+    vi.stubEnv("EKISPERT_API_KEY", "");
+    expect(await buildRouteUrl("新宿", "高尾")).toBe(GOOGLE_URL);
+  });
+
+  it("API キーが無ければ駅すぱあとに問い合わせない", async () => {
+    vi.stubEnv("EKISPERT_API_KEY", "");
+    const fetchMock = stubEkispert(true, {
+      ResultSet: { ResourceURI: "https://roote.ekispert.net/result?x=1" },
+    });
+    await buildRouteUrl("新宿", "高尾");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("駅すぱあとにはキーと発着駅を付けて問い合わせる", async () => {
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    const fetchMock = stubEkispert(true, {
+      ResultSet: { ResourceURI: "https://roote.ekispert.net/result?x=1" },
+    });
+    await buildRouteUrl("新宿", "高尾");
+    const requested = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(requested.origin + requested.pathname).toBe(
+      "https://api.ekispert.jp/v1/json/search/course/light",
+    );
+    expect(requested.searchParams.get("key")).toBe("testkey");
+    expect(requested.searchParams.get("from")).toBe("新宿");
+    expect(requested.searchParams.get("to")).toBe("高尾");
+  });
+
+  it("応答が失敗（ok でない）なら本文に URL があっても Google マップにする", async () => {
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    stubEkispert(false, {
+      ResultSet: { ResourceURI: "https://roote.ekispert.net/result?x=1" },
+    });
+    expect(await buildRouteUrl("新宿", "高尾")).toBe(GOOGLE_URL);
+  });
+
+  it("http の ResourceURI もそのまま返す", async () => {
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    stubEkispert(true, {
+      ResultSet: { ResourceURI: "http://roote.ekispert.net/result?x=1" },
+    });
+    expect(await buildRouteUrl("新宿", "高尾")).toBe(
+      "http://roote.ekispert.net/result?x=1",
+    );
+  });
+
+  it.each([
+    ["URL として読めない", "not a url"],
+    ["空文字", ""],
+  ])("ResourceURI が%sなら Google マップにする", async (_label, uri) => {
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    stubEkispert(true, { ResultSet: { ResourceURI: uri } });
+    expect(await buildRouteUrl("新宿", "高尾")).toBe(GOOGLE_URL);
+  });
+
+  it.each([
+    ["本文が空", undefined],
+    ["ResultSet が無い", {}],
+  ])("%sなら Google マップにする", async (_label, body) => {
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    stubEkispert(true, body);
+    expect(await buildRouteUrl("新宿", "高尾")).toBe(GOOGLE_URL);
+  });
+
+  it("応答のあとは中断用のタイマーを残さない", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("EKISPERT_API_KEY", "testkey");
+    stubEkispert(true, {
+      ResultSet: { ResourceURI: "https://roote.ekispert.net/result?x=1" },
+    });
+    await buildRouteUrl("新宿", "高尾");
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

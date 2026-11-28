@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TILE_ORIGIN, securityHeaders } from "@/lib/security-headers";
 
 const header = (key: string): string => {
@@ -88,5 +88,44 @@ describe("Content-Security-Policy", () => {
     const value = csp().get("script-src") ?? "";
     expect(value).not.toContain("*");
     expect(value).not.toContain("'unsafe-eval'");
+  });
+
+  it("地図の配信元は openfreemap", () => {
+    expect(TILE_ORIGIN).toBe("https://tiles.openfreemap.org");
+  });
+
+  it("本番の CSP は全体がこの文字列になる（緩める変更はここで気づく）", () => {
+    expect(header("Content-Security-Policy")).toBe(
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob: https://tiles.openfreemap.org",
+        "font-src 'self' data:",
+        "connect-src 'self' https://tiles.openfreemap.org",
+        "worker-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+      ].join("; "),
+    );
+  });
+
+  it("開発時だけ script-src に 'unsafe-eval' を足す（React Refresh 用）", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.resetModules();
+    try {
+      const dev = await import("@/lib/security-headers");
+      const value = dev.securityHeaders.find(
+        (h) => h.key === "Content-Security-Policy",
+      )?.value;
+      expect(value).toContain(
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; ",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });

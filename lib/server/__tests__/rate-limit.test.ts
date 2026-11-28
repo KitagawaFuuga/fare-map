@@ -58,4 +58,18 @@ describe("createRateLimiter", () => {
     // "c" は直前に消費済みなので拒否される
     expect(limiter.take("c", 0)).toBe(false);
   });
+
+  it("使ったキーは捨てられにくくなる（拒否されたリクエストでも使ったことになる）", () => {
+    const limiter = createRateLimiter({
+      capacity: 1,
+      refillPerSec: 0,
+      maxKeys: 2,
+    });
+    limiter.take("a", 0);
+    limiter.take("b", 0);
+    expect(limiter.take("a", 0)).toBe(false); // "a" を使ったので、次に落ちるのは "b"
+    limiter.take("c", 0);
+    // "a" は覚えられたままなので、まだ拒否される
+    expect(limiter.take("a", 0)).toBe(false);
+  });
 });

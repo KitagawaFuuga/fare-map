@@ -29,9 +29,9 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
 
   return {
     take(key, now) {
-      const existing = buckets.get(key);
-      const bucket: Bucket = existing ?? { tokens: capacity, updatedAt: now };
-      if (existing) {
+      let bucket = buckets.get(key);
+      if (bucket === undefined) bucket = { tokens: capacity, updatedAt: now };
+      else {
         buckets.delete(key);
         const elapsedSec = (now - bucket.updatedAt) / 1000;
         // 回復は容量で頭打ちにする。放置したぶんだけ溜めて一気に使えると
@@ -49,10 +49,10 @@ export function createRateLimiter(opts: RateLimiterOptions): RateLimiter {
       buckets.set(key, bucket);
       // IP を変えながら叩かれてもメモリが無限に増えないよう、上限で打ち切る。
       // 捨てるのは最も長く使われていないキーなので、連打中のキーは残る。
-      while (buckets.size > maxKeys) {
-        const oldest = buckets.keys().next();
-        if (oldest.done) break;
-        buckets.delete(oldest.value);
+      // 反復中に消しても Map の反復は壊れない
+      for (const oldest of buckets.keys()) {
+        if (buckets.size <= maxKeys) break;
+        buckets.delete(oldest);
       }
       return allowed;
     },

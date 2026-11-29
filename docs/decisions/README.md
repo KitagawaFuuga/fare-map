@@ -43,3 +43,4 @@
 - [0006: CI と配信の守りを固める](0006-supply-chain-hardening.md)
 - [0007: 計算で作る特定運賃を、距離の誤差を直したコードで作り直して同じ PR に入れる](0007-regenerate-computed-fares.md)
 - [0008: アクセシビリティ・表示速度・DORA の指標を測る](0008-quality-measurements.md)
+- [0010: merge に承認1件を要るようにする](0010-require-approval-for-merge.md)

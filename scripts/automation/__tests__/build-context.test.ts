@@ -213,3 +213,11 @@ describe("renderPrompt", () => {
     ).toBe("本文に {{TOPIC}}");
   });
 });
+
+describe("App の名前の扱い", () => {
+  it("slug と同じ名前の人のコメントは信用しない", () => {
+    expect(trustedComments([{ author: SLUG, body: "x" }], OWNER, SLUG)).toEqual(
+      [],
+    );
+  });
+});

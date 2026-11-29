@@ -34,7 +34,7 @@ export function aiPrStats(
   since: Date,
 ): TypeStats[] {
   const isApp = (a: string) =>
-    a === `app/${appSlug}` || a === `${appSlug}[bot]` || a === appSlug;
+    a === `app/${appSlug}` || a === `${appSlug}[bot]`;
   const rows = new Map<string, TypeStats>();
   for (const p of prs) {
     if (!isApp(p.author) || Date.parse(p.createdAt) < since.getTime()) continue;

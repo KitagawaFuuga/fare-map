@@ -98,3 +98,9 @@ describe("statsMarkdown", () => {
     expect(statsMarkdown([])).toContain("ありません");
   });
 });
+
+describe("App の名前の扱い", () => {
+  it("slug と同じ名前の人の PR は数えない", () => {
+    expect(aiPrStats([pr("MERGED", ["bug"], SLUG)], SLUG, since)).toEqual([]);
+  });
+});

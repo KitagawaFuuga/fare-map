@@ -100,3 +100,21 @@ describe("touchesUi / touchesTddDirs", () => {
     expect(touchesTddDirs(["scripts/fare/a.ts", "docs/a.md"])).toBe(false);
   });
 });
+
+describe("ファイル名の書き方ですり抜けない", () => {
+  it("-z（NUL 区切り）の numstat を読み、非 ASCII の名前でも仕組みのファイルを止める", () => {
+    const z = "1\t0\t.claude/automation/日本語.md\u00002\t0\tlib/a.ts\u0000";
+    const r = checkDiff(z, { tddGuard: false });
+    expect(r.ok).toBe(false);
+    expect(r.reasons.join()).toContain(".claude/automation/日本語.md");
+    expect(countedLines(z)).toBe(3);
+  });
+
+  it("引用符で囲まれたパス（-z なしの非 ASCII）は中身を確かめられないので止める", () => {
+    // git は非 ASCII の名前を "scripts/automation/\346\227\245.ts" のように8進で引用する
+    const r = checkDiff('1\t0\t"scripts/automation/\\346\\227\\245.ts"\n', {
+      tddGuard: false,
+    });
+    expect(r.ok).toBe(false);
+  });
+});

@@ -33,19 +33,15 @@ const RANK_LABELS = [
   "priority:low",
 ];
 
-// gh は App のボットを app/<slug>、REST や画面は <slug>[bot] と書くので、どれも同じ相手とみなす
+// gh は App のボットを app/<slug>、REST や画面は <slug>[bot] と書くので、どちらも同じ相手とみなす。
+// 素の <slug> は同じ名前の人のアカウントと区別できないので信用しない（人の login には / や [ が使えない）
 export function sameActor(
   login: string,
   owner: string,
   appSlug: string,
 ): "owner" | "app" | null {
   if (login === owner) return "owner";
-  if (
-    login === `app/${appSlug}` ||
-    login === `${appSlug}[bot]` ||
-    login === appSlug
-  )
-    return "app";
+  if (login === `app/${appSlug}` || login === `${appSlug}[bot]`) return "app";
   return null;
 }
 
@@ -92,10 +88,15 @@ export function pickIssue(
       .flatMap((p) => closingRefs(p.body, opts.repo)),
   );
 
+  // 所有者が auto:next を付けたら、人に回した（needs-human）Issue でも選ぶ。wontfix・question は除いたまま
   const candidates = issues.filter(
     (i) =>
       actor(i.author) !== null &&
-      !i.labels.some((l) => EXCLUDED_LABELS.includes(l)),
+      !i.labels.some(
+        (l) =>
+          EXCLUDED_LABELS.includes(l) &&
+          !(l === "needs-human" && i.labels.includes("auto:next")),
+      ),
   );
   const staleIssues = candidates
     .filter((i) => abandoned.has(i.number) && !i.labels.includes("auto:next"))

@@ -28,13 +28,16 @@ const pr = (
 ): PrInfo => ({ number, author, body, state });
 
 describe("sameActor", () => {
-  it("app/<slug>・<slug>[bot]・<slug> を app とみなし、所有者は owner、他人は null", () => {
+  it("app/<slug>・<slug>[bot] を app とみなし、所有者は owner、他人は null", () => {
     expect(sameActor(`app/${SLUG}`, OWNER, SLUG)).toBe("app");
     expect(sameActor(`${SLUG}[bot]`, OWNER, SLUG)).toBe("app");
-    expect(sameActor(SLUG, OWNER, SLUG)).toBe("app");
     expect(sameActor(OWNER, OWNER, SLUG)).toBe("owner");
     expect(sameActor("stranger", OWNER, SLUG)).toBeNull();
     expect(sameActor("app/dependabot", OWNER, SLUG)).toBeNull();
+  });
+
+  it("slug と同じ名前の人のアカウントは App とみなさない（人の login には / や [ が無い）", () => {
+    expect(sameActor(SLUG, OWNER, SLUG)).toBeNull();
   });
 });
 
@@ -200,5 +203,22 @@ describe("parseGhJson", () => {
       ],
     });
     expect(parseGhJson(raw).prs[0]?.body).toBe("");
+  });
+});
+
+describe("auto:next で人に回した Issue を戻す", () => {
+  it("needs-human と auto:next が両方付いていれば選ぶ（案内どおり auto:next だけで戻せる）", () => {
+    const r = pickIssue(
+      [issue(8, OWNER, ["needs-human", "auto:next"])],
+      [pr(30, `app/${SLUG}`, "Fixes #8", "CLOSED")],
+      opts,
+    );
+    expect(r).toMatchObject({ kind: "pick", issue: 8, staleIssues: [] });
+  });
+
+  it("wontfix は auto:next が付いていても選ばない", () => {
+    expect(
+      pickIssue([issue(9, OWNER, ["wontfix", "auto:next"])], [], opts).kind,
+    ).toBe("skip");
   });
 });

@@ -9,10 +9,7 @@ export type Comment = { author: string; body: string };
 // gh は App のボットを app/<slug>、REST は <slug>[bot] と書く（pick-issue.ts と同じ規則。互いに import しない決まり）
 function trusted(login: string, owner: string, appSlug: string): boolean {
   return (
-    login === owner ||
-    login === `app/${appSlug}` ||
-    login === `${appSlug}[bot]` ||
-    login === appSlug
+    login === owner || login === `app/${appSlug}` || login === `${appSlug}[bot]`
   );
 }
 
@@ -202,6 +199,11 @@ function main(): void {
     process.stdout.write(
       renderPrompt(readFileSync(templatePath, "utf8"), values),
     );
+    return;
+  }
+  if (cmd === "sanitize") {
+    // ワークフローが集めたデータ（巡回の DATA など）も、見えない文字と HTML を除いてから渡す
+    process.stdout.write(sanitize(readFileSync(0, "utf8")));
     return;
   }
   const input: unknown = JSON.parse(readFileSync(0, "utf8"));

@@ -67,9 +67,11 @@ type NumstatRow = {
   path: string;
 };
 
+// `git diff --numstat -z --no-renames` は行を NUL で区切り、名前を引用しない。-z なしだと非 ASCII の名前が "…" で引用され、
+// 前方一致をすり抜けるので、ワークフローは -z で渡す
 function parseNumstat(numstat: string): NumstatRow[] {
   return numstat
-    .split("\n")
+    .split(numstat.includes("\0") ? "\0" : "\n")
     .filter((l) => l.trim() !== "")
     .map((l) => {
       const [a = "", d = "", ...rest] = l.split("\t");
@@ -98,6 +100,9 @@ export function checkDiff(
 ): CheckResult {
   const paths = parseNumstat(numstat).map((r) => r.path);
   const reasons: string[] = [];
+  const quoted = paths.filter((p) => p.startsWith('"'));
+  if (quoted.length > 0)
+    reasons.push(`引用されたパスは中身を確かめられない: ${quoted.join(", ")}`);
   const protectedHits = touchesProtected(paths);
   if (protectedHits.length > 0)
     reasons.push(`仕組みのファイルに触れている: ${protectedHits.join(", ")}`);

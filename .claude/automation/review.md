@@ -5,14 +5,15 @@
 
 ## 差分の見方
 
-この場所は main です。PR の差分は次で見る（ブランチは checkout しない）:
+この場所は main です。ワークフローが、PR（ブランチ `auto/issue-{{ISSUE}}`）の中身を次に書き出してあります。これを Read で読む:
 
-```
-git diff origin/main...origin/auto/issue-{{ISSUE}}
-git show origin/auto/issue-{{ISSUE}}:<path>
-```
+- `.review/diff.patch`: main との差分
+- `.review/commits.md`: commit の一覧
+- `.review/after/<パス>`: 変更後のファイル（消したファイルは無い）
 
+変更前のファイルは、この場所（main）の同じパスにある。
 判断の決まりは、この場所（main）の `CLAUDE.md` と `AGENTS.md` を使う。
+テストの結果は、PR の CI（必須チェック）が別に確かめるので、ここでは差分を読んで判断する。
 
 ## この PR が直すはずの Issue
 

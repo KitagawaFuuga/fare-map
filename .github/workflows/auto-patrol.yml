@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    # GitHub の bash は -eo pipefail で動く（パイプの途中の失敗を見逃さない）
+    shell: bash
+
 concurrency:
   group: auto-patrol
   cancel-in-progress: false
@@ -69,7 +74,8 @@ jobs:
           # 観点の数値はワークフローが集める（巡回の Claude には gh・artifact・E2E を渡さない）
           case "$TOPIC" in
             performance)
-              run=$(gh run list --workflow ci.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+              # --event push: main への push の実行だけ。fork の main ブランチから出た PR の実行（外部の人が中身を作れる）を拾わない
+              run=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
               if [ -n "$run" ] && gh run download "$run" -n lighthouse-reports -D "$RUNNER_TEMP/lh"; then
                 npx tsx scripts/analysis/lighthouse-summary.ts "$RUNNER_TEMP/lh" > "$ctx/data.md" || echo "Lighthouse の結果を読めなかった" > "$ctx/data.md"
               else
@@ -95,6 +101,9 @@ jobs:
               } > "$ctx/data.md"
               ;;
           esac
+          # 集めたデータも、見えない文字と HTML を除いてから渡す
+          node --no-warnings scripts/automation/build-context.ts sanitize < "$ctx/data.md" > "$ctx/data.clean.md"
+          mv "$ctx/data.clean.md" "$ctx/data.md"
 
       - id: schema
         run: echo "json=$(node --no-warnings scripts/automation/file-findings.ts --print-schema)" >> "$GITHUB_OUTPUT"
@@ -111,9 +120,11 @@ jobs:
           # 複数行の値は、本文に現れない区切りで渡す
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
-          # WebFetch を公式ドキュメントのホストだけに限るフック（リポジトリの .claude/settings.json に足して読まれる）
+          # WebFetch を公式ドキュメントのホストだけに限るフック（リポジトリの .claude/settings.json に足して読まれる）と、
+          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
-          {"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/automation/webfetch-guard.ts\""}]}]}}
+          {"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/automation/webfetch-guard.ts\""}]}]},
+           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
           JSON
 
       - id: claude
@@ -132,7 +143,14 @@ jobs:
             --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
             --max-turns 60
             --json-schema '${{ steps.schema.outputs.json }}'
-            --allowedTools "Read,Grep,Glob,WebFetch,WebSearch,Bash(npm run lint),Bash(npm run typecheck)"
+            --allowedTools "Read(*),Grep,Glob,WebFetch,WebSearch,Bash(npm run lint),Bash(npm run typecheck)"
+
+      # 起票は公開される。所見にトークンが混ざっていたら起票せずに止める（実行は失敗になり、要約欄から人が気づく）
+      - name: Secret scan
+        if: steps.claude.outputs.structured_output != ''
+        env:
+          FINDINGS: ${{ steps.claude.outputs.structured_output }}
+        run: printf '%s' "$FINDINGS" | node --no-warnings scripts/automation/secret-scan.ts
 
       - id: app
         if: steps.claude.outputs.structured_output != ''

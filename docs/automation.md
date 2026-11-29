@@ -15,14 +15,22 @@
 
 | 役 | 動かすもの | 持つ権限 |
 |---|---|---|
-| 巡回・修正・レビューの Claude | 考えるだけ。修正役は commit まで | 読み取りだけの `github.token` |
-| verify（確かめる） | AI が書いたコードのテストとスクリーンショット | シークレットなし |
-| publish・起票・finalize（書き込む） | main のスクリプトだけ（`scripts/automation/`） | GitHub App のトークン（実行ごとに1時間で切れる） |
+| 巡回・レビューの Claude | 読むだけ（書き込みの道具も Bash も無い。巡回は `npm run lint`・`typecheck` だけ） | 読み取りだけの `github.token`、Claude のトークン |
+| 修正の Claude | 直して commit まで。テストはサンドボックス（bubblewrap と環境変数の消去）の中で動かす | 読み取りだけの `github.token`、Claude のトークン |
+| PR の CI（`ci.yml`）・`auto-screens.yml` | AI が書いたコードのテスト（必須チェック）と、変更前後のスクリーンショット | シークレットなし。キャッシュも PR の範囲 |
+| publish・起票 | main のスクリプトだけ（`scripts/automation/`）。ブランチのコードは動かさない | GitHub App のトークン（実行ごとに1時間で切れる） |
+| pick・finalize | ラベルとコメントだけ | `github.token`（issues・pull-requests の書き込み） |
 | 人 | merge | 管理者の bypass |
+
+残るリスク: 修正の Claude は、AI が書いたテストを Claude のトークンのあるジョブ（main の範囲）で動かす。
+サンドボックスと、フックの元（`scripts/hooks`・`node_modules`・`.claude`・`.git`）を書き換えさせない決まりで抑えているが、
+完全な隔離ではない。本番のイメージのビルドは Actions のキャッシュを使わないので、ここから本番には届かない（[0011](decisions/0011-no-actions-cache-for-image.md)）。
 
 - Claude に渡すのは、所有者と App が書いた Issue・コメントだけ。見えない文字と HTML は除いてから渡す（`build-context.ts`）
 - AI の差分が仕組みのファイル（自動化・検証の設定・`CLAUDE.md`・`AGENTS.md`）に触れたら push しない（`check-diff.ts`）
-- 巡回の Web 取得は公式ドキュメントのホストだけ（`webfetch-guard.ts`）
+- 巡回の Web 取得は公式ドキュメントのホストだけ（`webfetch-guard.ts`）。Claude には作業ディレクトリの外を読ませない
+- AI が書いた文章（差分・commit・PR の本文・所見・レビューの指摘）は、公開する前にトークンが混ざっていないかを見る（`secret-scan.ts`）
+- 自分の PR かどうかは、作成者が App で、ブランチがこのリポジトリのものかで決める（fork の同じ名前のブランチと取り違えない。`find-pr.ts`）
 - merge には承認1件が要る。App は承認も bypass もできない
 
 ## ラベル

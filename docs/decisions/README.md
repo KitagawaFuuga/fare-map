@@ -45,3 +45,4 @@
 - [0008: アクセシビリティ・表示速度・DORA の指標を測る](0008-quality-measurements.md)
 - [0009: 問題の発見から PR のレビューまでを AI に任せる](0009-automated-development.md)
 - [0010: merge に承認1件を要るようにする](0010-require-approval-for-merge.md)
+- [0011: 本番のイメージのビルドで Actions のキャッシュを使わない](0011-no-actions-cache-for-image.md)

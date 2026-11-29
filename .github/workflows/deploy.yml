@@ -113,8 +113,9 @@ jobs:
           push: false
           load: true
           tags: fare-map:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # Actions のキャッシュ（type=gha）は使わない。main の範囲のキャッシュには、毎晩の自動修正（main で動く）の中で
+          # AI が書いたコードからも書き込めてしまい、汚した層が本番のイメージに入りうるため（docs/decisions/0011）。
+          # 同じジョブの中では buildx のビルダーが層を持っているので、下の Push image はこのビルドの層を使う
 
       # コンテナを実際に起動して API を叩く。ここは next start ではなく本番と同じ
       # standalone サーバー(node server.js)が動く。Dockerfile の COPY 漏れや
@@ -152,7 +153,6 @@ jobs:
           # latest は本番に切り替えたあとで付ける（Tag latest）
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/fare-map:${{ steps.meta.outputs.tag }}
-          cache-from: type=gha
 
       - name: Login to Azure
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0

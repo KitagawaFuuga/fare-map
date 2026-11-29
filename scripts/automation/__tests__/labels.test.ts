@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 type Label = { name: string; color: string; description: string };
@@ -42,5 +42,45 @@ describe("labels.json", () => {
     expect(color("bug")).toBe("d73a4a");
     expect(color("dependencies")).toBe("0366d6");
     expect(color("documentation")).toBe("0075ca");
+  });
+});
+
+describe(".claude/automation のプロンプト", () => {
+  const dir = ".claude/automation";
+  const prompts = ["research.md", "patrol.md", "fix.md", "review.md"];
+  const read = (f: string) => readFileSync(`${dir}/${f}`, "utf8");
+
+  it("巡回・修正・レビューのプロンプトと調べ方がそろっている", () => {
+    expect(readdirSync(dir).sort()).toEqual([...prompts].sort());
+  });
+
+  it("プレースホルダは build-context が埋めるものだけ", () => {
+    const allowed = new Set([
+      "TOPIC",
+      "MAX_FINDINGS",
+      "EXISTING",
+      "LESSONS",
+      "DATA",
+      "ISSUE",
+      "ISSUE_CONTEXT",
+      "FINDINGS",
+      "PR",
+      "ROUND",
+    ]);
+    for (const f of prompts) {
+      for (const m of read(f).matchAll(/\{\{([A-Z_]+)\}\}/g)) {
+        expect(allowed, `${f} の {{${m[1]}}}`).toContain(m[1]);
+      }
+    }
+  });
+
+  it("プロンプトに書いたラベル名は labels.json にある", () => {
+    const pattern =
+      /`((?:priority|type|source|auto):[a-z-]+|needs-human|ready-to-merge)`/g;
+    for (const f of prompts) {
+      for (const m of read(f).matchAll(pattern)) {
+        expect(names, `${f} の ${m[1]}`).toContain(m[1]);
+      }
+    }
   });
 });

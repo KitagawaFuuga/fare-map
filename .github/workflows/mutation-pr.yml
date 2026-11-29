@@ -1,0 +1,60 @@
+name: Mutation testing (PR)
+
+# PR で変わった lib/ のファイルだけを壊して測り、見逃しが1つでもあれば落とす
+# （docs/decisions/0004-mutation-testing.md の段階3）。全体は週1回の mutation.yml で測る。
+# lib/ が変わらない PR でもジョブは成功で終わる（必須のチェックにしても止まらないように、
+# paths で絞らずに中で判定する）
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  stryker-changed:
+    runs-on: ubuntu-latest
+    # 1ファイルなら数分。lib/ をまとめて変える PR でも週1回の全体（約6分半）を大きく超えない
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 基点のコミットと比べるため
+          fetch-depth: 0
+
+      # テスト以外の lib/**/*.ts で、足したか変えたもの。消したファイルは壊せないので外す
+      - name: Changed files
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          files=$(git diff --name-only --diff-filter=AMR "$BASE_SHA"...HEAD -- lib \
+            | grep -E '\.ts$' | grep -v '/__tests__/' | paste -sd, - || true)
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          if test -z "$files"; then
+            echo "lib/ のコードは変わっていないので測らない" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changed.outputs.files != ''
+        with:
+          node-version: 24
+          cache: npm
+      - if: steps.changed.outputs.files != ''
+        run: npm ci
+      - name: Stryker
+        if: steps.changed.outputs.files != ''
+        env:
+          FILES: ${{ steps.changed.outputs.files }}
+        run: npx stryker run stryker.pr.config.mjs --mutate "$FILES"
+
+      - name: Summary
+        if: always() && steps.changed.outputs.files != ''
+        run: |
+          if test -f reports/mutation/mutation.json; then
+            npx tsx scripts/analysis/mutation-summary.ts reports/mutation/mutation.json >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -49,6 +49,8 @@ docs/         このメモ、設計判断、テストの記録
 - **ブラウザ**: E2E は Chromium（デスクトップと Pixel 7）と、CI の `e2e-webkit` ジョブで WebKit（Desktop Safari と iPhone 15）の両方を流し、
   どちらも merge に必須（WebKit は `E2E_WEBKIT=1` のときだけ足すプロジェクト。29 回続けて通ったので 2026-11-28 に必須にした）。デプロイ前の確かめは Chromium だけ。WebKit は入力が早く、ハイドレーション前の入力の競合が出る。
   本番の障害を revert でなく修正で直したら、コミットのメッセージに `[incident]` を付ける。
+- **自動化**: 週1回の巡回が問題を Issue にし、毎晩1件を AI が直して draft の PR を出し、別の AI がレビューする。merge は人（承認1件が要る）。
+  仕組み・ラベル・止め方・最初の準備は [docs/automation.md](automation.md)（[0009](decisions/0009-automated-development.md)、[0010](decisions/0010-require-approval-for-merge.md)）。
 
 ## コマンド
 
@@ -69,6 +71,8 @@ docs/         このメモ、設計判断、テストの記録
 | `EKISPERT_API_KEY` | `.env` / Container App | 駅すぱあと API。無ければ経路リンクが Google Maps になる（任意） |
 | `RATE_LIMIT_CAPACITY`、`REACHABLE_CACHE_ENTRIES` | `.env` / Container App | レート制限と結果キャッシュ。既定値は `.env.example` |
 | `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`AZURE_CREDENTIALS` | GitHub Secrets | デプロイ |
+| `CLAUDE_CODE_OAUTH_TOKEN`、`AUTOMATION_APP_CLIENT_ID`、`AUTOMATION_APP_PRIVATE_KEY` | GitHub Secrets | 自動化（Claude のサブスク、書き込み用の GitHub App） |
+| `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_PROBITY_VERIFIED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
 
 ## 参照資料
 

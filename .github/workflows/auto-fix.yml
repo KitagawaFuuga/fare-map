@@ -1,0 +1,194 @@
+name: Auto fix
+
+# 毎晩、Issue を1件選んで直し、draft の PR を出し、別の AI がレビューする（docs/automation.md、docs/decisions/0009）。
+# レビュー2回・直し1回。重要な指摘が無く必須チェックが通れば ready-to-merge を付ける。merge は人が押す
+# （merge には承認1件が要り、App は承認も bypass もできない。docs/decisions/0010）。
+on:
+  schedule:
+    # 毎日 03:30 JST
+    - cron: "30 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-fix
+  cancel-in-progress: false
+
+env:
+  OWNER: ${{ github.repository_owner }}
+  APP_SLUG: ${{ vars.AUTOMATION_APP_SLUG }}
+
+jobs:
+  pick:
+    # 既定は止めておく。利用者が準備を済ませて true にしたときだけ動く
+    if: vars.AUTOMATION_FIX_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      issue: ${{ steps.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAX_OPEN_AI_PRS: "3"
+        run: |
+          gh issue list --state open --limit 1000 --json number,author,labels,createdAt > "$RUNNER_TEMP/issues.json"
+          gh pr list --state all --limit 1000 --json number,author,body,state > "$RUNNER_TEMP/prs.json"
+          jq -n --slurpfile i "$RUNNER_TEMP/issues.json" --slurpfile p "$RUNNER_TEMP/prs.json" '{issues: $i[0], prs: $p[0]}' > "$RUNNER_TEMP/input.json"
+          PICK_INPUT="$RUNNER_TEMP/input.json" node --no-warnings scripts/automation/pick-issue.ts | tee -a "$GITHUB_STEP_SUMMARY"
+      # merge されずに閉じた AI の PR が指す Issue は、自動では選び直さない
+      - name: Mark stale
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STALE: ${{ steps.pick.outputs.stale }}
+        run: |
+          for n in ${STALE//,/ }; do
+            gh issue edit "$n" --add-label needs-human
+            gh issue comment "$n" --body "自動修正の PR が merge されずに閉じられたので、自動では選び直しません。もう一度任せるときは \`auto:next\` を付けてください。"
+          done
+
+  round1:
+    needs: pick
+    if: needs.pick.outputs.issue != ''
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/auto-fix-round.yml
+    with:
+      issue: ${{ needs.pick.outputs.issue }}
+      round: 1
+    secrets: inherit
+
+  round2:
+    needs: [pick, round1]
+    if: needs.round1.outputs.action == 'fix'
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/auto-fix-round.yml
+    with:
+      issue: ${{ needs.pick.outputs.issue }}
+      round: 2
+      findings: ${{ needs.round1.outputs.findings }}
+    secrets: inherit
+
+  finalize:
+    needs: [pick, round1, round2]
+    if: always() && needs.pick.outputs.issue != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ needs.pick.outputs.issue }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      R1_RESULT: ${{ needs.round1.result }}
+      R2_RESULT: ${{ needs.round2.result }}
+      R1_STATUS: ${{ needs.round1.outputs.status }}
+      R2_STATUS: ${{ needs.round2.outputs.status }}
+      R1_REASON: ${{ needs.round1.outputs.reason }}
+      R2_REASON: ${{ needs.round2.outputs.reason }}
+      R1_VERIFY: ${{ needs.round1.outputs.verify_ok }}
+      R2_VERIFY: ${{ needs.round2.outputs.verify_ok }}
+      R1_LOG: ${{ needs.round1.outputs.verify_log }}
+      R2_LOG: ${{ needs.round2.outputs.verify_log }}
+      R1_BLOCKED: ${{ needs.round1.outputs.blocked }}
+      R2_BLOCKED: ${{ needs.round2.outputs.blocked }}
+      R1_REASONS: ${{ needs.round1.outputs.blocked_reasons }}
+      R2_REASONS: ${{ needs.round2.outputs.blocked_reasons }}
+      R1_PR: ${{ needs.round1.outputs.pr }}
+      R2_PR: ${{ needs.round2.outputs.pr }}
+      R1_ACTION: ${{ needs.round1.outputs.action }}
+      R2_ACTION: ${{ needs.round2.outputs.action }}
+      R1_FINDINGS: ${{ needs.round1.outputs.findings }}
+      R2_FINDINGS: ${{ needs.round2.outputs.findings }}
+    steps:
+      # ラベルとコメントの書き込みだけ。リポジトリのコードは動かさない
+      - name: Decide and label
+        run: |
+          pr="${R2_PR:-$R1_PR}"
+          if [ "$R2_RESULT" != "skipped" ]; then
+            round=2; status="$R2_STATUS"; reason="$R2_REASON"; verify="$R2_VERIFY"; log="$R2_LOG"
+            blocked="$R2_BLOCKED"; reasons="$R2_REASONS"; action="$R2_ACTION"; result="$R2_RESULT"
+          else
+            round=1; status="$R1_STATUS"; reason="$R1_REASON"; verify="$R1_VERIFY"; log="$R1_LOG"
+            blocked="$R1_BLOCKED"; reasons="$R1_REASONS"; action="$R1_ACTION"; result="$R1_RESULT"
+          fi
+
+          # 各回のレビューの指摘を PR に残す
+          if [ -n "$pr" ] && [ -n "$R1_ACTION" ]; then gh pr comment "$pr" --body "### レビュー（1回目）"$'\n\n'"$R1_FINDINGS"; fi
+          if [ -n "$pr" ] && [ -n "$R2_ACTION" ]; then gh pr comment "$pr" --body "### レビュー（2回目）"$'\n\n'"$R2_FINDINGS"; fi
+
+          to_human() {
+            # $1: 理由。PR があれば PR に、無ければ Issue に needs-human を付ける
+            if [ -n "$pr" ]; then
+              gh pr edit "$pr" --add-label needs-human
+              gh pr comment "$pr" --body "$1"$'\n\n'"実行: $RUN_URL"
+            fi
+            gh issue edit "$ISSUE" --add-label needs-human
+            gh issue comment "$ISSUE" --body "$1"$'\n\n'"実行: $RUN_URL"
+          }
+          failed() {
+            # 失敗（枠切れ・取り消し・途中の不具合）。PR があれば人に回す。無ければ1回目は auto:failed、2回続けば needs-human
+            if [ -n "$pr" ]; then to_human "$1"; return; fi
+            if gh issue view "$ISSUE" --json labels --jq '.labels[].name' | grep -qx 'auto:failed'; then
+              to_human "$1（2回続けて失敗したので人に回します）"
+            else
+              gh issue edit "$ISSUE" --add-label auto:failed
+              gh issue comment "$ISSUE" --body "$1"$'\n\n'"次の晩にもう一度試します。実行: $RUN_URL"
+            fi
+          }
+
+          case "$status" in
+            no-fix|no-commit)
+              to_human "自動修正は直しませんでした（${round}回目）。"$'\n\n'"$reason"; exit 0 ;;
+            failed)
+              failed "自動修正が途中で止まりました（${round}回目）。$reason"; exit 0 ;;
+          esac
+          if [ "$verify" = "false" ]; then
+            to_human "AI の修正が、テスト・型検査・lint・整形のどれかで落ちました（${round}回目）。"$'\n\n```\n'"$log"$'\n```'; exit 0
+          fi
+          if [ "$blocked" = "true" ]; then
+            to_human "AI の修正を push しませんでした（${round}回目）。"$'\n\n'"$reasons"; exit 0
+          fi
+          case "$action" in
+            ready)
+              # push の直後は「チェックがまだ無い」ことがあるので、出てくるまで待ってから見張る
+              for i in 1 2 3 4 5; do
+                n=$(gh pr checks "$pr" --required --json name --jq length 2>/dev/null || echo 0)
+                [ "${n:-0}" -gt 0 ] && break
+                sleep 60
+              done
+              if timeout 2400 gh pr checks "$pr" --required --watch --fail-fast; then
+                gh pr edit "$pr" --add-label ready-to-merge
+                gh pr ready "$pr" || gh pr comment "$pr" --body "draft を外せませんでした。merge の前に手で外してください。"
+                gh issue edit "$ISSUE" --remove-label auto:failed || true
+              else
+                to_human "レビューは通りましたが、必須のチェックが通りませんでした（または40分で終わりませんでした）。"
+              fi
+              ;;
+            needs-human)
+              to_human "レビューの重要な指摘が、直しのあとも残りました（またはレビューの出力を読めませんでした）。" ;;
+            *)
+              failed "自動修正が途中で止まりました（${round}回目、結果: $result）。" ;;
+          esac

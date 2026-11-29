@@ -17,7 +17,7 @@ export default {
   reporters: ["clear-text", "progress", "html", "json"],
   htmlReporter: { fileName: "reports/mutation/index.html" },
   jsonReporter: { fileName: "reports/mutation/mutation.json" },
-  // 基準はまだ決めていない。週1回の計測を見てから決める（0004）
+  // 週1回の全体の計測は落とさない。PR で止める基準は stryker.pr.config.mjs（0004）
   thresholds: { high: 80, low: 60, break: null },
   // サンドボックスへのコピーから外す。テストが読まないもの
   ignorePatterns: [

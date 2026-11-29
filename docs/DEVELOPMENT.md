@@ -16,7 +16,7 @@ AI の誤りは [docs/ai-incidents.md](ai-incidents.md) に分けて残し、こ
 | 運賃 | `lib/fare/`。距離帯の運賃表、事業者ごとの特定運賃、加算額 |
 | データ | `data/graph.json` などをコミットしておき、実行時は読むだけ。作り直しは `scripts/pipeline/` |
 | 配信 | Docker イメージ（`node` ユーザーで実行）を Azure Container Apps へ。`main` への merge がそのままデプロイ |
-| CI | GitHub Actions（`ci.yml`、`deploy.yml`、週1回の `mutation.yml`、月1回の `dora.yml`）。部品はコミットハッシュで固定し、トークンは読み取りだけ。静的解析は CodeQL の default setup（Settings → Code security。JS/TS・Actions・Python） |
+| CI | GitHub Actions（`ci.yml`、`deploy.yml`、週1回の `mutation.yml`、PR ごとの `mutation-pr.yml`、月1回の `dora.yml`）。部品はコミットハッシュで固定し、トークンは読み取りだけ。静的解析は CodeQL の default setup（Settings → Code security。JS/TS・Actions・Python） |
 
 Next.js 16 は学習データと API が違う。コードを書く前に `node_modules/next/dist/docs/` の該当ページを読む（[AGENTS.md](../AGENTS.md)）。
 
@@ -40,7 +40,7 @@ docs/         このメモ、設計判断、テストの記録
 - **TDD**: `lib/`・`app/`・`components/`・`hooks/` は赤のテストを先に書く。Probity（`probity.config.ts`）が PreToolUse で強制する。Probity は Edit・Write しか見ないので、シェルからの書き換えは `scripts/hooks/guard-shell-writes.ts`（`.claude/settings.json`）が止める。
 - **設計判断**: 選択肢が2つ以上あった決定は `docs/decisions/` に1件1ファイル。データの出典・デプロイ・公開範囲に関わるものはユーザーが選ぶ。
 - **テストの検出力**: テストは書いた直後は通るので、わざと壊して落ちることを確かめてからコミットする。
-  ミューテーションテスト（Stryker）で `lib/` を週1回壊して測る（[0004](decisions/0004-mutation-testing.md)）。全国の路線網を読むテストや1件が数秒かかるテストは `*.slow.test.ts` の名前にする（計測から外す目印）。
+  ミューテーションテスト（Stryker）で `lib/` を週1回壊して測る（[0004](decisions/0004-mutation-testing.md)）。PR では変わった `lib/` のファイルだけを測り、見逃しが1つでもあれば落ちる。結果の変わらない壊し方は整理で消すか `// Stryker disable next-line <Mutator>: 理由` で外す。手元で同じ確認をするには `npx stryker run stryker.pr.config.mjs --mutate <ファイル>`。全国の路線網を読むテストや1件が数秒かかるテストは `*.slow.test.ts` の名前にする（計測から外す目印）。
 - **デプロイ前**: main は CI が通った変更だけ（[0001](decisions/0001-protect-main.md)）、デプロイ前にも E2E（[0002](decisions/0002-e2e-before-deploy.md)）、新しい版は確かめてから本番に流す（[0003](decisions/0003-verify-before-traffic.md)）。
 - **供給網**: `uses:` はハッシュとバージョンのコメントで書き、Dependabot の更新 PR で両方を一緒に上げる。脆弱性の報告は `SECURITY.md` の窓口から（[0006](decisions/0006-supply-chain-hardening.md)）。
 - **データの正しさ**: 運賃は運賃表との一致ではなく実額で確かめる。表の読み取りを変えたら新旧を比較する。

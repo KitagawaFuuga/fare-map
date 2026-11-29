@@ -11,10 +11,11 @@ on:
         description: 集計する日数
         default: "30"
 
-# デプロイの実行記録（actions）とコミットの比較（contents）を読むだけ
+# デプロイの実行記録（actions）とコミットの比較（contents）、AI の PR の一覧（pull-requests）を読むだけ
 permissions:
   actions: read
   contents: read
+  pull-requests: read
 
 jobs:
   report:
@@ -30,3 +31,16 @@ jobs:
         env:
           DAYS: ${{ inputs.days || '30' }}
           GITHUB_TOKEN: ${{ github.token }}
+      # 自動修正（docs/automation.md）の PR が種類ごとにどれだけ merge されたか。低い観点は巡回から外すかを人が決める
+      - name: AI の PR
+        run: |
+          {
+            echo "## 自動修正の PR（直近 ${DAYS} 日）"
+            gh pr list --state all --limit 1000 --json number,author,state,labels,createdAt \
+              | node scripts/automation/ai-pr-stats.ts "$APP_SLUG" "$DAYS"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          DAYS: ${{ inputs.days || '30' }}
+          APP_SLUG: ${{ vars.AUTOMATION_APP_SLUG }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

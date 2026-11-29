@@ -10,6 +10,14 @@ describe("haversineKm", () => {
     expect(km).toBeLessThan(7.5);
   });
 
+  it.each([
+    ["緯度だけ1度", { lat: 1, lng: 0 }, 111.195],
+    ["赤道上で経度だけ1度", { lat: 0, lng: 1 }, 111.195],
+    ["地球の反対側", { lat: 0, lng: 180 }, 20015.087],
+  ])("%sの距離は大圏距離になる", (_label, b, km) => {
+    expect(haversineKm({ lat: 0, lng: 0 }, b)).toBeCloseTo(km, 3);
+  });
+
   it("同一点は 0 を返す", () => {
     const p = { lat: 35, lng: 139 };
     expect(haversineKm(p, p)).toBe(0);

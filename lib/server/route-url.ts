@@ -6,11 +6,10 @@ const EKISPERT_ENDPOINT = "https://api.ekispert.jp/v1/json/search/course/light";
 // （利用者は押してから待っている。待たせ続けるより、別のリンクでも早く出すほうを取る）
 export const ROUTE_URL_TIMEOUT_MS = 3000;
 
-const ekispertResponseSchema = z
-  .object({
-    ResultSet: z.object({ ResourceURI: z.string() }).optional(),
-  })
-  .optional();
+// 形が違えば safeParse が失敗し、Google マップにする
+const ekispertResponseSchema = z.object({
+  ResultSet: z.object({ ResourceURI: z.string() }),
+});
 
 function googleMapsUrl(fromName: string, toName: string): string {
   const p = new URLSearchParams({
@@ -25,12 +24,9 @@ function googleMapsUrl(fromName: string, toName: string): string {
 // 外部 API から得た URL をクライアントの window.open() にそのまま渡すため、
 // http/https スキームであることを確認してから使う（javascript: スキーム等の混入を防ぐ）
 function isSafeHttpUrl(value: string): boolean {
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
+  // Stryker disable next-line OptionalChaining: 外すと読めない URL で例外になるが、呼び出し側の catch でも Google マップになる
+  const protocol = URL.parse(value)?.protocol;
+  return protocol === "http:" || protocol === "https:";
 }
 
 // 乗換案内へのリンクを作る。駅すぱあと API キーが設定されていれば正確な経路 URL を
@@ -53,10 +49,8 @@ export async function buildRouteUrl(
     if (!res.ok) return googleMapsUrl(fromName, toName);
     const body: unknown = await res.json();
     const parsed = ekispertResponseSchema.safeParse(body);
-    const resourceUri = parsed.success
-      ? parsed.data?.ResultSet?.ResourceURI
-      : undefined;
-    if (resourceUri && isSafeHttpUrl(resourceUri)) return resourceUri;
+    if (parsed.success && isSafeHttpUrl(parsed.data.ResultSet.ResourceURI))
+      return parsed.data.ResultSet.ResourceURI;
     return googleMapsUrl(fromName, toName);
   } catch {
     return googleMapsUrl(fromName, toName);

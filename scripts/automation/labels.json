@@ -1,0 +1,70 @@
+[
+  {
+    "name": "priority:high",
+    "color": "b60205",
+    "description": "優先度: 高（自動修正で先に選ぶ）"
+  },
+  { "name": "priority:medium", "color": "fbca04", "description": "優先度: 中" },
+  { "name": "priority:low", "color": "c2e0c6", "description": "優先度: 低" },
+  {
+    "name": "type:performance",
+    "color": "5319e7",
+    "description": "動作の重さ（Lighthouse・Core Web Vitals）"
+  },
+  {
+    "name": "type:design",
+    "color": "d4c5f9",
+    "description": "デザイン・アクセシビリティ（HIG・WCAG・Material）"
+  },
+  {
+    "name": "type:improvement",
+    "color": "a2eeef",
+    "description": "コードの質・最新の書き方への改善"
+  },
+  {
+    "name": "type:tests",
+    "color": "0e8a16",
+    "description": "足りないテスト・ミューテーションの生き残り"
+  },
+  {
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "Something isn't working"
+  },
+  {
+    "name": "dependencies",
+    "color": "0366d6",
+    "description": "Pull requests that update a dependency file"
+  },
+  {
+    "name": "documentation",
+    "color": "0075ca",
+    "description": "Improvements or additions to documentation"
+  },
+  {
+    "name": "source:ai",
+    "color": "ededed",
+    "description": "AI が見つけた・作った"
+  },
+  { "name": "source:human", "color": "bfdadc", "description": "人が起票した" },
+  {
+    "name": "auto:next",
+    "color": "1d76db",
+    "description": "所有者の指定: 次の自動修正でこれを直す"
+  },
+  {
+    "name": "auto:failed",
+    "color": "e99695",
+    "description": "自動修正が1回失敗した（2回続くと needs-human）"
+  },
+  {
+    "name": "needs-human",
+    "color": "b60205",
+    "description": "自動では進めない。人の判断が要る"
+  },
+  {
+    "name": "ready-to-merge",
+    "color": "0e8a16",
+    "description": "レビューと必須チェックが通った。merge は人が押す"
+  }
+]

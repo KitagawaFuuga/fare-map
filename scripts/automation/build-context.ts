@@ -35,7 +35,7 @@ function decodeNumericEntities(text: string): string {
   });
 }
 
-export function sanitize(text: string): string {
+function sanitizeOnce(text: string): string {
   return (
     decodeNumericEntities(text)
       // 閉じていないコメントは後ろを全部隠せるので、末尾まで除く
@@ -45,6 +45,18 @@ export function sanitize(text: string): string {
       .replace(/!\[[^\]]*\]\(/g, "![](")
       .replace(INVISIBLE, "")
   );
+}
+
+// 1回除いたあとに新しくタグやコメントができあがる書き方（<scr<!-- -->ipt>）があるので、変わらなくなるまで繰り返す
+export function sanitize(text: string): string {
+  let current = text;
+  for (let i = 0; i < 20; i++) {
+    const next = sanitizeOnce(current);
+    if (next === current) return next;
+    current = next;
+  }
+  // 20回で収まらない入力は、山かっこごと落とす
+  return current.replace(/[<>]/g, "");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

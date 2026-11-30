@@ -74,7 +74,11 @@ export function findingsMarkdown(raw: unknown): string {
     "|---|---|---|",
     ...v.findings.map(
       (f) =>
-        `| ${f.severity} | \`${f.file}\` | ${f.summary.replace(/\|/g, "\\|").replace(/\n/g, " ")} |`,
+        // \ を先にエスケープしないと、「\|」が「\\|」になって区切りの | に戻る
+        `| ${f.severity} | \`${f.file}\` | ${f.summary
+          .replace(/\\/g, "\\\\")
+          .replace(/\|/g, "\\|")
+          .replace(/\n/g, " ")} |`,
     ),
   ].join("\n");
 }

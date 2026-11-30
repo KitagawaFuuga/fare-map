@@ -64,3 +64,18 @@ describe("VERDICT_JSON_SCHEMA", () => {
     expect(JSON.stringify(VERDICT_JSON_SCHEMA)).not.toContain("'");
   });
 });
+
+describe("findingsMarkdown の表を崩さない", () => {
+  it("内容の \\ と | をエスケープし、1行のまま列が増えない", () => {
+    const md = findingsMarkdown({
+      verdict: "changes",
+      findings: [{ severity: "minor", file: "a", summary: "x\\|y|z" }],
+    });
+    const row = md.split("\n")[2] ?? "";
+    // 区切りの | は、直前の \ が偶数個（0個を含む）のものだけを数える
+    const separators = [...row.matchAll(/(\\*)\|/g)].filter(
+      (m) => (m[1] ?? "").length % 2 === 0,
+    );
+    expect(separators).toHaveLength(4);
+  });
+});

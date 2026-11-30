@@ -221,3 +221,12 @@ describe("App の名前の扱い", () => {
     );
   });
 });
+
+describe("sanitize を一度で終わらせない", () => {
+  it("除いたあとにタグができあがる書き方でも、残さない", () => {
+    expect(sanitize("a <scr<!-- x -->ipt>alert(1)</script>")).not.toMatch(
+      /<script/i,
+    );
+    expect(sanitize("<!<!-- -->-- 隠す -->見える")).toBe("見える");
+  });
+});

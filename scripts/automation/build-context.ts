@@ -35,28 +35,24 @@ function decodeNumericEntities(text: string): string {
   });
 }
 
-function sanitizeOnce(text: string): string {
-  return (
-    decodeNumericEntities(text)
+// 1回除いたあとに新しくタグやコメントができあがる書き方（<scr<!-- -->ipt>）があるので、変わらなくなるまで繰り返す
+export function sanitize(text: string): string {
+  let current = text;
+  let previous: string;
+  let rounds = 0;
+  do {
+    previous = current;
+    current = decodeNumericEntities(current)
       // 閉じていないコメントは後ろを全部隠せるので、末尾まで除く
       .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
       // 閉じタグは常に除く。開きタグは、英数字の直後なら型引数など（Array<string>）なので残す
       .replace(/<\/[A-Za-z][^<>]*>|(?<![A-Za-z0-9_])<[A-Za-z][^<>]*>/g, "")
       .replace(/!\[[^\]]*\]\(/g, "![](")
-      .replace(INVISIBLE, "")
-  );
-}
-
-// 1回除いたあとに新しくタグやコメントができあがる書き方（<scr<!-- -->ipt>）があるので、変わらなくなるまで繰り返す
-export function sanitize(text: string): string {
-  let current = text;
-  for (let i = 0; i < 20; i++) {
-    const next = sanitizeOnce(current);
-    if (next === current) return next;
-    current = next;
-  }
+      .replace(INVISIBLE, "");
+    rounds += 1;
+  } while (current !== previous && rounds < 20);
   // 20回で収まらない入力は、山かっこごと落とす
-  return current.replace(/[<>]/g, "");
+  return current === previous ? current : current.replace(/[<>]/g, "");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

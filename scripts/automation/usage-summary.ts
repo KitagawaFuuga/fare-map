@@ -31,22 +31,59 @@ export function usageRow(label: string, messages: unknown): string {
   )} | ${fmt(seconds)} |`;
 }
 
+const FILE_READ_TOOLS = new Set(["Read", "Grep", "Glob"]);
+
+// ファイルを読む道具が拒否されたら、AI は中身を見ないまま「問題なし」と返しうる。
+// 結果を使う前に数えて、0 でなければ止める（2026-12-02、設定の誤りでリポジトリを1つも読めないまま0件で成功した）
+export function denials(
+  messages: unknown,
+): { all: number; fileRead: number } | null {
+  const result = Array.isArray(messages)
+    ? [...messages].reverse().find((m) => isRecord(m) && m.type === "result")
+    : undefined;
+  if (!isRecord(result)) return null;
+  const list = Array.isArray(result.permission_denials)
+    ? result.permission_denials
+    : [];
+  return {
+    all: list.length,
+    fileRead: list.filter(
+      (d) =>
+        isRecord(d) &&
+        typeof d.tool_name === "string" &&
+        FILE_READ_TOOLS.has(d.tool_name),
+    ).length,
+  };
+}
+
+function readMessages(path: string): unknown {
+  if (path === "" || !existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 function main(): void {
-  // 引数: --header か、<手順の名前> <execution_file のパス（空でもよい）>
+  // 引数: --header か、--file-read-denials <execution_file>（数か unknown）か、<手順の名前> <execution_file のパス（空でもよい）>
   if (process.argv[2] === "--header") {
     process.stdout.write(`${HEADER}\n`);
     return;
   }
-  const [label = "?", path = ""] = process.argv.slice(2);
-  let messages: unknown = null;
-  if (path !== "" && existsSync(path)) {
-    try {
-      messages = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      messages = null;
-    }
+  if (process.argv[2] === "--file-read-denials") {
+    const d = denials(readMessages(process.argv[3] ?? ""));
+    process.stdout.write(`${d === null ? "unknown" : String(d.fileRead)}\n`);
+    return;
   }
+  const [label = "?", path = ""] = process.argv.slice(2);
+  const messages = readMessages(path);
+  const d = denials(messages);
   process.stdout.write(`${usageRow(label, messages)}\n`);
+  if (d !== null && d.all > 0)
+    process.stdout.write(
+      `\n拒否された道具の呼び出し: ${String(d.all)} 回（うちファイルの読み取り ${String(d.fileRead)} 回）\n`,
+    );
 }
 
 if (

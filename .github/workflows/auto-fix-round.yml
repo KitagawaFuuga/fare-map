@@ -186,7 +186,13 @@ jobs:
             echo "### 修正（${ROUND} 回目）の使った量"
             node --no-warnings "$TOOLS/usage-summary.ts" --header
             node --no-warnings "$TOOLS/usage-summary.ts" "fix$ROUND" "$EXEC"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > "$RUNNER_TEMP/summary.md"
+          # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
+          if node --no-warnings "$TOOLS/secret-scan.ts" < "$RUNNER_TEMP/summary.md" > /dev/null; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### 修正（${ROUND} 回目）: 要約に秘密情報らしいものがあったので載せない" >> "$GITHUB_STEP_SUMMARY"
+          fi
           delim="EOF_$(openssl rand -hex 16)"
           if [ "$CLAUDE" != "success" ]; then
             # 枠切れ・ターンの上限など。途中までの commit は出さない
@@ -197,7 +203,14 @@ jobs:
             { echo "reason<<$delim"; head -c 5000 .automation-out/no-fix.md | node --no-warnings "$TOOLS/build-context.ts" sanitize; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           elif [ "$(git $GIT_SAFE rev-list --count "$START..HEAD")" = "0" ]; then
             echo "status=no-commit" >> "$GITHUB_OUTPUT"
-            { echo "reason<<$delim"; echo "修正の commit がありませんでした。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+            # 理由が分かるよう、AI の最後の報告を引用で添える（finalize がコメントの前に secret-scan を通す）
+            last=$(node --no-warnings "$TOOLS/usage-summary.ts" --final-text "$EXEC" | node --no-warnings "$TOOLS/build-context.ts" sanitize)
+            {
+              echo "reason<<$delim"
+              echo "修正の commit がありませんでした。"
+              if [ -n "$last" ]; then echo; echo "修正役の最後の報告:"; echo; printf '%s\n' "$last" | sed 's/^/> /'; fi
+              echo "$delim"
+            } >> "$GITHUB_OUTPUT"
           else
             echo "status=ok" >> "$GITHUB_OUTPUT"
             git $GIT_SAFE bundle create "$out/fix.bundle" origin/main..HEAD
@@ -427,4 +440,10 @@ jobs:
             echo "### レビュー（${ROUND} 回目）の使った量"
             node --no-warnings scripts/automation/usage-summary.ts --header
             node --no-warnings scripts/automation/usage-summary.ts "review$ROUND" "$EXEC"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > "$RUNNER_TEMP/summary.md"
+          # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
+          if node --no-warnings scripts/automation/secret-scan.ts < "$RUNNER_TEMP/summary.md" > /dev/null; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### レビュー（${ROUND} 回目）: 要約に秘密情報らしいものがあったので載せない" >> "$GITHUB_STEP_SUMMARY"
+          fi

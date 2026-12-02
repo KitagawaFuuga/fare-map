@@ -25,6 +25,15 @@
 5. `npm test`・`npm run typecheck`・`npm run lint`・`npm run format:check` を流して通す。
 6. Conventional Commits で commit する（`fix:`・`feat:`・`test:`・`refactor:`・`docs:`・`chore:`）。
 
+## コマンドの使い方
+
+使える Bash のコマンドは決まった形だけで、それ以外は断られる（人が承認する場がないので、断られたら戻らない）。
+
+- ファイルを読む・探すのは Read・Grep・Glob を使う。`cat`・`sed`・`ls`・`grep` などのコマンドは使えない。
+- コマンドは1回に1つだけ、許可された形のまま実行する。`cd` を前に付けない、`&&`・`;`・`|` でつながない、`git -C <パス>` のような指定を足さない（作業ディレクトリはすでにリポジトリの中）。
+- 使えるのは `git add`・`git commit`・`git status`・`git diff`・`git log`、`npm test`・`npm run typecheck`・`npm run lint`・`npm run format`・`npm run format:check`・`npm run e2e`・`npx vitest run`。
+- commit のメッセージは `git commit -m "..."` に直接書く（`$(cat <<EOF ...)` のような書き方は断られる）。
+
 ## 大きさ
 
 - 1回で Issue 1件だけ。差分はテストを除いて300行まで。

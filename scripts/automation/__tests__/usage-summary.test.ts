@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { denials, usageRow } from "@/scripts/automation/usage-summary";
 
@@ -56,15 +60,83 @@ describe("denials", () => {
 
   it("拒否が無ければ 0（WebFetch だけの拒否は読み取りの失敗に数えない）", () => {
     expect(denials(result([]))).toEqual({ all: 0, fileRead: 0 });
-    expect(denials(result(undefined))).toEqual({ all: 0, fileRead: 0 });
     expect(denials(result([{ tool_name: "WebFetch" }]))).toEqual({
       all: 1,
       fileRead: 0,
     });
   });
 
-  it("result が無い記録は null（読めたかどうか分からない）", () => {
+  it("result が無い・拒否の項目が無い記録は null（読めたかどうか分からない）", () => {
     expect(denials([])).toBeNull();
     expect(denials(null)).toBeNull();
+    expect(denials(result(undefined))).toBeNull();
+  });
+
+  it("result が複数あれば最後のものを使う", () => {
+    expect(
+      denials([
+        { type: "result", permission_denials: [{ tool_name: "Read" }] },
+        { type: "result", permission_denials: [] },
+      ]),
+    ).toEqual({ all: 0, fileRead: 0 });
+  });
+
+  it("形の違う要素は数えるが、読み取りの道具には数えない", () => {
+    expect(
+      denials(result(["Read", { tool_name: 1 }, { tool_name: "Read" }])),
+    ).toEqual({ all: 3, fileRead: 1 });
+  });
+});
+
+describe("--file-read-denials", () => {
+  const run = (path: string) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--no-warnings",
+        "scripts/automation/usage-summary.ts",
+        "--file-read-denials",
+        path,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  const dir = mkdtempSync(join(tmpdir(), "usage-"));
+  const file = (name: string, body: string) => {
+    const p = join(dir, name);
+    writeFileSync(p, body);
+    return p;
+  };
+
+  it("読み取りの拒否の数を出す", () => {
+    expect(
+      run(
+        file(
+          "a.json",
+          JSON.stringify([
+            {
+              type: "result",
+              permission_denials: [
+                { tool_name: "Grep" },
+                { tool_name: "WebFetch" },
+              ],
+            },
+          ]),
+        ),
+      ),
+    ).toBe("1");
+    expect(
+      run(
+        file(
+          "b.json",
+          JSON.stringify([{ type: "result", permission_denials: [] }]),
+        ),
+      ),
+    ).toBe("0");
+  });
+
+  it("ファイルが無い・空のパス・壊れた JSON は unknown", () => {
+    expect(run(join(dir, "none.json"))).toBe("unknown");
+    expect(run("")).toBe("unknown");
+    expect(run(file("c.json", "{"))).toBe("unknown");
   });
 });

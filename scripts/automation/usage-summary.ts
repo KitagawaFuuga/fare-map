@@ -41,10 +41,10 @@ export function denials(
   const result = Array.isArray(messages)
     ? [...messages].reverse().find((m) => isRecord(m) && m.type === "result")
     : undefined;
-  if (!isRecord(result)) return null;
-  const list = Array.isArray(result.permission_denials)
-    ? result.permission_denials
-    : [];
+  // 項目が無いのは「拒否0」ではなく「分からない」。SDK で名前が変わったときに黙って通さない
+  if (!isRecord(result) || !Array.isArray(result.permission_denials))
+    return null;
+  const list: unknown[] = result.permission_denials;
   return {
     all: list.length,
     fileRead: list.filter(
@@ -82,8 +82,35 @@ function main(): void {
   process.stdout.write(`${usageRow(label, messages)}\n`);
   if (d !== null && d.all > 0)
     process.stdout.write(
-      `\n拒否された道具の呼び出し: ${String(d.all)} 回（うちファイルの読み取り ${String(d.fileRead)} 回）\n`,
+      `\n拒否された道具の呼び出し: ${String(d.all)} 回（うちファイルの読み取り ${String(d.fileRead)} 回）\n\n${deniedTargets(messages)}\n`,
     );
+}
+
+// 原因を追えるよう、拒否された道具と対象（パス・URL）だけを出す。本文は出さない
+function deniedTargets(messages: unknown): string {
+  const result = Array.isArray(messages)
+    ? [...messages].reverse().find((m) => isRecord(m) && m.type === "result")
+    : undefined;
+  const list: unknown[] =
+    isRecord(result) && Array.isArray(result.permission_denials)
+      ? result.permission_denials
+      : [];
+  const clean = (v: unknown) =>
+    typeof v === "string" ? v.replace(/[`\r\n]/g, " ").slice(0, 200) : "?";
+  return list
+    .slice(0, 20)
+    .map((d) => {
+      if (!isRecord(d)) return "- ?";
+      const input = isRecord(d.tool_input) ? d.tool_input : {};
+      const target = [
+        input.file_path,
+        input.path,
+        input.url,
+        input.pattern,
+      ].find((v) => typeof v === "string");
+      return `- ${clean(d.tool_name)} \`${clean(target)}\``;
+    })
+    .join("\n");
 }
 
 if (

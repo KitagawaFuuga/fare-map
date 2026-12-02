@@ -24,3 +24,6 @@ public/maplibre-gl-shared.mjs
 
 # superpowers（brainstorming の画面の作業ファイル。.last-token に接続用のトークンが入る）
 /.superpowers/
+
+# 自動修正の Claude が PR の本文などを書く場所（コミットしない。check-diff でも弾く）
+/.automation-out/

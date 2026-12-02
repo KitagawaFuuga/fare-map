@@ -1,0 +1,182 @@
+name: Auto patrol
+
+# 週1回、観点を1つ選んで、根拠と出典のある問題を Issue にする（docs/automation.md、docs/decisions/0009）。
+# Claude は読むだけで、所見を決まった形の JSON で返す。起票はこのワークフローの手順が App のトークンで行う。
+on:
+  schedule:
+    # 土曜 22:00 JST。毎晩 03:30 の修正と同じ5時間の枠に入れない
+    - cron: "0 13 * * 6"
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: 観点（空なら今週の観点。performance / design / dependencies / quality / practices / docs / tests）
+        default: ""
+      max_findings:
+        description: 起票する最大の件数
+        default: "3"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    # GitHub の bash は -eo pipefail で動く（パイプの途中の失敗を見逃さない）
+    shell: bash
+
+concurrency:
+  group: auto-patrol
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    # 既定は止めておく。利用者が準備を済ませて true にしたときだけ動く
+    if: vars.AUTOMATION_PATROL_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # リポジトリのフック（Probity）が動く前提を確かめる
+      - run: npx --no-install probity --version
+
+      - id: topic
+        run: node --no-warnings scripts/automation/patrol-topic.ts "$TOPIC"
+        env:
+          TOPIC: ${{ inputs.topic }}
+
+      # Claude に渡す文章は、所有者と App の書き込みだけで組み立てる（build-context.ts）
+      - name: Collect context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          APP_SLUG: ${{ vars.AUTOMATION_APP_SLUG }}
+          TOPIC: ${{ steps.topic.outputs.topic }}
+        run: |
+          ctx="$RUNNER_TEMP/ctx"
+          mkdir -p "$ctx"
+          gh issue list --state all --limit 1000 --json number,title,author,state,stateReason \
+            | node --no-warnings scripts/automation/build-context.ts existing > "$ctx/existing.md"
+          gh pr list --state all --limit 1000 --author "app/$APP_SLUG" \
+            --json number,title,author,state,comments,labels,closedAt,updatedAt \
+            | node --no-warnings scripts/automation/build-context.ts lessons > "$ctx/lessons.md"
+          echo "なし" > "$ctx/data.md"
+          # 観点の数値はワークフローが集める（巡回の Claude には gh・artifact・E2E を渡さない）
+          case "$TOPIC" in
+            performance)
+              # --event push: main への push の実行だけ。fork の main ブランチから出た PR の実行（外部の人が中身を作れる）を拾わない
+              run=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+              if [ -n "$run" ] && gh run download "$run" -n lighthouse-reports -D "$RUNNER_TEMP/lh"; then
+                npx tsx scripts/analysis/lighthouse-summary.ts "$RUNNER_TEMP/lh" > "$ctx/data.md" || echo "Lighthouse の結果を読めなかった" > "$ctx/data.md"
+              else
+                echo "main の最新の Lighthouse の結果を取れなかった" > "$ctx/data.md"
+              fi
+              ;;
+            design)
+              npx playwright install --with-deps chromium
+              { echo '## axe の検査（e2e/a11y.spec.ts）'; npx playwright test e2e/a11y.spec.ts --reporter=line 2>&1 | tail -c 20000 || true; } > "$ctx/data.md"
+              ;;
+            tests)
+              run=$(gh run list --workflow mutation.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+              if [ -n "$run" ] && gh run download "$run" -n mutation-report -D "$RUNNER_TEMP/mut"; then
+                npx tsx scripts/analysis/mutation-summary.ts "$RUNNER_TEMP/mut/mutation.json" > "$ctx/data.md" || echo "ミューテーションテストの結果を読めなかった" > "$ctx/data.md"
+              else
+                echo "main の最新のミューテーションテストの結果を取れなかった" > "$ctx/data.md"
+              fi
+              ;;
+            dependencies)
+              {
+                echo '## npm outdated'; npm outdated --json 2>/dev/null | head -c 15000 || true
+                echo; echo '## npm audit'; npm audit --json 2>/dev/null | head -c 15000 || true
+              } > "$ctx/data.md"
+              ;;
+          esac
+          # 集めたデータも、見えない文字と HTML を除いてから渡す
+          node --no-warnings scripts/automation/build-context.ts sanitize < "$ctx/data.md" > "$ctx/data.clean.md"
+          mv "$ctx/data.clean.md" "$ctx/data.md"
+
+      - id: schema
+        run: echo "json=$(node --no-warnings scripts/automation/file-findings.ts --print-schema)" >> "$GITHUB_OUTPUT"
+
+      - id: prompt
+        env:
+          TOPIC: ${{ steps.topic.outputs.topic }}
+          MAX: ${{ inputs.max_findings || '3' }}
+        run: |
+          ctx="$RUNNER_TEMP/ctx"
+          node --no-warnings scripts/automation/build-context.ts render .claude/automation/patrol.md \
+            "TOPIC=$TOPIC" "MAX_FINDINGS=$MAX" "EXISTING=@$ctx/existing.md" "LESSONS=@$ctx/lessons.md" "DATA=@$ctx/data.md" \
+            > "$RUNNER_TEMP/prompt.md"
+          # 複数行の値は、本文に現れない区切りで渡す
+          delim="EOF_$(openssl rand -hex 16)"
+          { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          # WebFetch を公式ドキュメントのホストだけに限るフック（リポジトリの .claude/settings.json に足して読まれる）と、
+          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり
+          cat > "$RUNNER_TEMP/settings.json" <<'JSON'
+          {"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/automation/webfetch-guard.ts\""}]}]},
+           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
+          JSON
+
+      - id: claude
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        env:
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 読み取りだけのトークン。書き込みは後ろの手順が App のトークンで行う
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          settings: ${{ runner.temp }}/settings.json
+          # 既定の auto モードは --allowedTools を上限として扱わないので、default を明示する
+          claude_args: >-
+            --permission-mode default
+            --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
+            --max-turns 60
+            --json-schema '${{ steps.schema.outputs.json }}'
+            --allowedTools "Read(*),Grep,Glob,WebFetch,WebSearch,Bash(npm run lint),Bash(npm run typecheck)"
+
+      # 起票は公開される。所見にトークンが混ざっていたら起票せずに止める（実行は失敗になり、要約欄から人が気づく）
+      - name: Secret scan
+        if: steps.claude.outputs.structured_output != ''
+        env:
+          FINDINGS: ${{ steps.claude.outputs.structured_output }}
+        run: printf '%s' "$FINDINGS" | node --no-warnings scripts/automation/secret-scan.ts
+
+      - id: app
+        if: steps.claude.outputs.structured_output != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-issues: write
+
+      - name: File issues
+        if: steps.claude.outputs.structured_output != ''
+        run: node --no-warnings scripts/automation/file-findings.ts
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          FINDINGS: ${{ steps.claude.outputs.structured_output }}
+          MAX: ${{ inputs.max_findings || '3' }}
+
+      - name: Usage
+        if: always()
+        env:
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+          TOPIC: ${{ steps.topic.outputs.topic }}
+        run: |
+          {
+            echo "### 巡回（$TOPIC）の使った量"
+            node --no-warnings scripts/automation/usage-summary.ts --header
+            node --no-warnings scripts/automation/usage-summary.ts patrol "$EXEC"
+          } >> "$GITHUB_STEP_SUMMARY"

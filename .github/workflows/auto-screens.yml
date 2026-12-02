@@ -1,0 +1,59 @@
+name: Auto screens
+
+# 自動修正の PR（auto/issue-<n>）で、画面の変更前（main）と変更後のスクリーンショットを撮り、成果物に置く（docs/automation.md）。
+# AI が書いたコードを動かすのは、PR の範囲（キャッシュも PR の範囲）でシークレットの無いここだけにする（docs/decisions/0011）。
+# 合否は見ない。merge の必須チェックにもしない。
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/**"
+      - "components/**"
+      - "hooks/**"
+      - "**/*.css"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  screens:
+    # このリポジトリの自動修正のブランチだけ（fork の同じ名前のブランチでは動かさない）
+    if: startsWith(github.head_ref, 'auto/issue-') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Install Playwright browser
+        run: |
+          for i in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            sleep 30
+          done
+          exit 1
+      # 撮り方（spec と設定）は main の版を使う。PR の側は scripts/automation を変えられない（check-diff が止める）が、念のため
+      - name: Screenshots
+        run: |
+          git show origin/main:scripts/automation/screens.spec.ts > scripts/automation/screens.spec.ts
+          git show origin/main:scripts/automation/screens.config.ts > scripts/automation/screens.config.ts
+          SCREENS_DIR="$RUNNER_TEMP/screens/after" npx playwright test -c scripts/automation/screens.config.ts || true
+          git worktree add "$RUNNER_TEMP/base" origin/main
+          cd "$RUNNER_TEMP/base"
+          npm ci
+          SCREENS_DIR="$RUNNER_TEMP/screens/before" npx playwright test -c scripts/automation/screens.config.ts || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens
+          path: ${{ runner.temp }}/screens/
+          retention-days: 14
+          if-no-files-found: ignore

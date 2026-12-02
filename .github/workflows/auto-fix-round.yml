@@ -1,0 +1,419 @@
+name: Auto fix round
+
+# 自動修正の1往復（修正 → 書き込む → レビュー）。auto-fix.yml から1回目と2回目に呼ぶ（docs/automation.md、docs/decisions/0009）。
+#   fix     Claude が直して commit する。書き込みのトークンは無い。結果は git bundle で渡す
+#   publish main のスクリプトだけを動かし、App のトークンで push と draft の PR を作る（ブランチのコードは動かさない）
+#   review  main を checkout したまま、別の Claude が書き出した差分を読む
+# AI が書いたコードのテストは、PR の CI（必須チェック）が PR の範囲で流す。ここでは動かさない
+# （schedule は main の範囲で動くので、ここで動かすと main の範囲の Actions キャッシュを汚せる。docs/decisions/0011）。
+on:
+  workflow_call:
+    inputs:
+      issue:
+        type: string
+        required: true
+      round:
+        type: number
+        required: true
+      findings:
+        type: string
+        default: ""
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+      AUTOMATION_APP_CLIENT_ID:
+        required: true
+      AUTOMATION_APP_PRIVATE_KEY:
+        required: true
+    outputs:
+      status:
+        value: ${{ jobs.fix.outputs.status }}
+      reason:
+        value: ${{ jobs.fix.outputs.reason }}
+      blocked:
+        value: ${{ jobs.publish.outputs.blocked }}
+      blocked_reasons:
+        value: ${{ jobs.publish.outputs.reasons }}
+      pr:
+        value: ${{ jobs.publish.outputs.pr }}
+      action:
+        value: ${{ jobs.review.outputs.action }}
+      findings:
+        value: ${{ jobs.review.outputs.findings }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: auto/issue-${{ inputs.issue }}
+  OWNER: ${{ github.repository_owner }}
+  APP_SLUG: ${{ vars.AUTOMATION_APP_SLUG }}
+  # git のフックと fsmonitor を動かさない（AI が .git や設定に細工しても、決まった手順の git で何かが動かないように）
+  GIT_SAFE: -c core.hooksPath=/dev/null -c core.fsmonitor=false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      status: ${{ steps.result.outputs.status }}
+      reason: ${{ steps.result.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Claude のあとで使う手順のスクリプトは、Claude が書き換えられない場所に main の版を写して使う
+      - name: Tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/tools"
+          cp scripts/automation/*.ts "$RUNNER_TEMP/tools/"
+          echo "TOOLS=$RUNNER_TEMP/tools" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Install Playwright browser
+        run: |
+          for i in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "::warning::playwright install が失敗（$i 回目）。30 秒後に試し直す"
+            sleep 30
+          done
+          exit 1
+      - run: npx --no-install probity --version
+      # 環境変数の消去（SCRUB）で、Claude が動かすコマンドを別の PID 名前空間に分けるための道具。
+      # Action が自分で入れるのは allowed_non_write_users のときだけなので、ここで入れる
+      - name: Sandbox tools
+        run: |
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Branch
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          gh pr list --state all --head "$BRANCH" --json number,state,author,headRepositoryOwner,headRefName \
+            | node --no-warnings "$TOOLS/find-pr.ts"
+          open=$(grep '^open=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+          closed=$(grep '^closed=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+          # 開いている自分の PR があれば、その続き。閉じた PR しかない（auto:next で戻した）なら main から作り直す
+          if [ -n "$open" ] || { [ "$closed" = "0" ] && git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; }; then
+            git $GIT_SAFE fetch origin "$BRANCH"
+            git $GIT_SAFE switch -c "$BRANCH" FETCH_HEAD
+          else
+            git $GIT_SAFE switch -c "$BRANCH"
+          fi
+          echo "start=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          FINDINGS: ${{ inputs.findings }}
+        run: |
+          set -o pipefail
+          ctx="$RUNNER_TEMP/ctx"
+          mkdir -p "$ctx"
+          # 信用できない作成者の Issue なら、ここで止まる（build-context.ts が throw する）
+          gh issue view "$ISSUE" --json title,body,author,comments \
+            | node --no-warnings "$TOOLS/build-context.ts" issue > "$ctx/issue.md"
+          gh pr list --state all --limit 1000 --author "app/$APP_SLUG" \
+            --json number,title,author,state,comments,labels,closedAt,updatedAt \
+            | node --no-warnings "$TOOLS/build-context.ts" lessons > "$ctx/lessons.md"
+          printf '%s' "$FINDINGS" > "$ctx/findings.md"
+
+      - id: prompt
+        env:
+          ISSUE: ${{ inputs.issue }}
+        run: |
+          ctx="$RUNNER_TEMP/ctx"
+          node --no-warnings "$TOOLS/build-context.ts" render .claude/automation/fix.md \
+            "ISSUE=$ISSUE" "ISSUE_CONTEXT=@$ctx/issue.md" "FINDINGS=@$ctx/findings.md" "LESSONS=@$ctx/lessons.md" \
+            > "$RUNNER_TEMP/prompt.md"
+          delim="EOF_$(openssl rand -hex 16)"
+          { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          # e2e はビルドを含み、Bash の既定の待ち時間（2分）を超える。作業ディレクトリの外は読ませない
+          cat > "$RUNNER_TEMP/settings.json" <<'JSON'
+          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
+           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
+          JSON
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - id: claude
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        env:
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # 読み取りだけのトークン。push と PR は publish ジョブが App のトークンで行う
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          settings: ${{ runner.temp }}/settings.json
+          # 素の Read・Edit・Write は作業ディレクトリの外まで許すので (*) を付ける。
+          # フックとして動くもの（scripts/hooks、node_modules、.claude、.git、probity.config.ts）は書き換えさせない
+          claude_args: >-
+            --permission-mode default
+            --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
+            --max-turns 80
+            --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(git add:*),Bash(git commit:*),Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
+            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts),Bash(git * --output*),Bash(git -c:*)"
+
+      - name: Result
+        id: result
+        if: always() && steps.claude.outcome != 'skipped'
+        env:
+          START: ${{ steps.branch.outputs.start }}
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+          ROUND: ${{ inputs.round }}
+          CLAUDE: ${{ steps.claude.outcome }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          {
+            echo "### 修正（${ROUND} 回目）の使った量"
+            node --no-warnings "$TOOLS/usage-summary.ts" --header
+            node --no-warnings "$TOOLS/usage-summary.ts" "fix$ROUND" "$EXEC"
+          } >> "$GITHUB_STEP_SUMMARY"
+          delim="EOF_$(openssl rand -hex 16)"
+          if [ "$CLAUDE" != "success" ]; then
+            # 枠切れ・ターンの上限など。途中までの commit は出さない
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "修正の Claude が最後まで終わりませんでした（$CLAUDE）。枠切れかターンの上限の可能性があります。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ -f .automation-out/no-fix.md ]; then
+            echo "status=no-fix" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; head -c 5000 .automation-out/no-fix.md | node --no-warnings "$TOOLS/build-context.ts" sanitize; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ "$(git $GIT_SAFE rev-list --count "$START..HEAD")" = "0" ]; then
+            echo "status=no-commit" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "修正の commit がありませんでした。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          else
+            echo "status=ok" >> "$GITHUB_OUTPUT"
+            git $GIT_SAFE bundle create "$out/fix.bundle" origin/main..HEAD
+            if [ -f .automation-out/pr-body.md ]; then cp .automation-out/pr-body.md "$out/pr-body.md"; fi
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.result.outputs.status == 'ok'
+        with:
+          name: fix-round-${{ inputs.round }}
+          path: ${{ runner.temp }}/out/
+          retention-days: 7
+
+  publish:
+    needs: fix
+    if: needs.fix.outputs.status == 'ok'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      blocked: ${{ steps.check.outputs.blocked }}
+      reasons: ${{ steps.check.outputs.reasons }}
+      pr: ${{ steps.pr.outputs.pr }}
+    steps:
+      # main の check-diff.ts だけを動かす。ブランチのコードは動かさない（npm ci もしない）
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fix-round-${{ inputs.round }}
+          path: ${{ runner.temp }}/in
+      - name: Check diff
+        id: check
+        env:
+          # Probity が CI の Claude で動くと確かめるまでは、lib/ などの変更を人に回す（設計書: TDD の強制を外したまま進めない）
+          TDD_GUARD: ${{ vars.AUTOMATION_PROBITY_VERIFIED == 'true' && '' || '--tdd-guard' }}
+        run: |
+          set -o pipefail
+          git $GIT_SAFE fetch "$RUNNER_TEMP/in/fix.bundle" HEAD
+          git rev-parse FETCH_HEAD > "$RUNNER_TEMP/candidate"
+          : > "$RUNNER_TEMP/reasons.txt"
+          blocked=false
+          # -z で名前を引用させない（非 ASCII の名前で前方一致をすり抜けないように）
+          if ! git $GIT_SAFE diff --numstat -z --no-renames origin/main...FETCH_HEAD \
+            | node --no-warnings scripts/automation/check-diff.ts $TDD_GUARD >> "$RUNNER_TEMP/reasons.txt"; then
+            blocked=true
+          fi
+          # 差分・commit のメッセージ・PR の本文にトークンが混ざっていたら公開しない
+          if ! { git $GIT_SAFE diff origin/main...FETCH_HEAD; git $GIT_SAFE log --format=%B origin/main..FETCH_HEAD; cat "$RUNNER_TEMP/in/pr-body.md" 2>/dev/null || true; } \
+            | node --no-warnings scripts/automation/secret-scan.ts >> "$RUNNER_TEMP/reasons.txt"; then
+            blocked=true
+          fi
+          echo "blocked=$blocked" >> "$GITHUB_OUTPUT"
+          if [ "$blocked" = "true" ]; then
+            delim="EOF_$(openssl rand -hex 16)"
+            { echo "reasons<<$delim"; cat "$RUNNER_TEMP/reasons.txt"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Own PR
+        id: own
+        if: steps.check.outputs.blocked == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          # gh の --head は fork の同じ名前のブランチにも一致するので、作成者と head のリポジトリで絞る
+          gh pr list --state all --head "$BRANCH" --json number,state,author,headRepositoryOwner,headRefName \
+            | node --no-warnings scripts/automation/find-pr.ts
+
+      - id: app
+        if: steps.check.outputs.blocked == 'false'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: read
+
+      - name: Push and PR
+        id: pr
+        if: steps.check.outputs.blocked == 'false'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+          OPEN: ${{ steps.own.outputs.open }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -o pipefail
+          sha=$(cat "$RUNNER_TEMP/candidate")
+          # 開いている自分の PR が無い（新規か、断られた PR の作り直し）ときは、ブランチを置き換えてよい
+          ref="$sha:refs/heads/$BRANCH"
+          if [ -z "$OPEN" ]; then ref="+$ref"; fi
+          # origin には読み取りのトークンが埋め込まれうるので使わない
+          git $GIT_SAFE push "https://x-access-token:${APP_TOKEN}@github.com/${GH_REPO}.git" "$ref"
+          if [ -n "$OPEN" ]; then
+            echo "pr=$OPEN" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          title=$(gh issue view "$ISSUE" --json title --jq .title)
+          {
+            echo "Fixes #$ISSUE"
+            echo
+            if [ -f "$RUNNER_TEMP/in/pr-body.md" ]; then
+              cat "$RUNNER_TEMP/in/pr-body.md"
+            else
+              echo "（修正役が PR の本文を書きませんでした。差分と Issue を見てください）"
+            fi
+            echo
+            echo "---"
+            echo "毎晩の自動修正が作りました（$RUN_URL）。画面に関わる変更なら、この PR のチェックの auto-screens に変更前後のスクリーンショットがあります。"
+          } > "$RUNNER_TEMP/body.md"
+          url=$(gh pr create --draft --base main --head "$BRANCH" --title "fix: $title (#$ISSUE)" --body-file "$RUNNER_TEMP/body.md")
+          pr="${url##*/}"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          # Issue の優先度と種類を PR に写す（月1回の集計が種類ごとに数えるため）
+          labels=$(gh issue view "$ISSUE" --json labels --jq '[.labels[].name | select(startswith("priority:") or startswith("type:") or . == "bug" or . == "dependencies" or . == "documentation")] | join(",")')
+          gh pr edit "$pr" --add-label "source:ai${labels:+,$labels}"
+
+  review:
+    needs: publish
+    if: needs.publish.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.verdict.outputs.action }}
+      findings: ${{ steps.verdict.outputs.findings }}
+    steps:
+      # PR のブランチは checkout しない（ブランチの CLAUDE.md・AGENTS.md・.npmrc を読ませない）
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # レビュー役には Bash を渡さず、差分と変更後のファイルを先に書き出して読ませる
+      # （git の --output で手順のスクリプトを書き換えられないように）
+      - name: Write out the change
+        run: |
+          set -o pipefail
+          git $GIT_SAFE fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+          mkdir -p .review/after
+          git $GIT_SAFE diff --no-renames "origin/main...origin/$BRANCH" > .review/diff.patch
+          git $GIT_SAFE log --format='- %s' "origin/main..origin/$BRANCH" > .review/commits.md
+          git $GIT_SAFE diff --name-only -z --no-renames --diff-filter=d "origin/main...origin/$BRANCH" \
+            | while IFS= read -r -d '' path; do
+                mkdir -p ".review/after/$(dirname "$path")"
+                git $GIT_SAFE show "origin/$BRANCH:$path" > ".review/after/$path"
+              done
+      - id: schema
+        run: echo "json=$(node --no-warnings scripts/automation/review-verdict.ts --print-schema)" >> "$GITHUB_OUTPUT"
+      - id: prompt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          PR: ${{ needs.publish.outputs.pr }}
+          ROUND: ${{ inputs.round }}
+        run: |
+          set -o pipefail
+          gh issue view "$ISSUE" --json title,body,author,comments \
+            | node --no-warnings scripts/automation/build-context.ts issue > "$RUNNER_TEMP/issue.md"
+          node --no-warnings scripts/automation/build-context.ts render .claude/automation/review.md \
+            "PR=$PR" "ROUND=$ROUND" "ISSUE=$ISSUE" "ISSUE_CONTEXT=@$RUNNER_TEMP/issue.md" > "$RUNNER_TEMP/prompt.md"
+          delim="EOF_$(openssl rand -hex 16)"
+          { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          echo '{"permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}' > "$RUNNER_TEMP/settings.json"
+      - id: claude
+        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        env:
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          settings: ${{ runner.temp }}/settings.json
+          claude_args: >-
+            --permission-mode default
+            --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
+            --max-turns 30
+            --json-schema '${{ steps.schema.outputs.json }}'
+            --allowedTools "Read(*),Grep,Glob"
+      - id: verdict
+        if: always() && steps.prompt.outcome == 'success'
+        env:
+          VERDICT: ${{ steps.claude.outputs.structured_output }}
+          ROUND: ${{ inputs.round }}
+          MAX_ROUNDS: "2"
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          # レビュー役には書き込みの道具が無いので、ここで動かすスクリプトは main のまま
+          node --no-warnings scripts/automation/review-verdict.ts > "$RUNNER_TEMP/action.txt"
+          node --no-warnings scripts/automation/review-verdict.ts --markdown > "$RUNNER_TEMP/findings.md"
+          delim="EOF_$(openssl rand -hex 16)"
+          if node --no-warnings scripts/automation/secret-scan.ts < "$RUNNER_TEMP/findings.md" > /dev/null; then
+            cat "$RUNNER_TEMP/action.txt" >> "$GITHUB_OUTPUT"
+            { echo "findings<<$delim"; cat "$RUNNER_TEMP/findings.md"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          else
+            # 指摘に秘密情報らしいものが混ざっていたら、公開せずに人に回す
+            echo "action=needs-human" >> "$GITHUB_OUTPUT"
+            { echo "findings<<$delim"; echo "レビューの出力に秘密情報らしいものが含まれていたので、公開せずに人の確認に回します。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "### レビュー（${ROUND} 回目）の使った量"
+            node --no-warnings scripts/automation/usage-summary.ts --header
+            node --no-warnings scripts/automation/usage-summary.ts "review$ROUND" "$EXEC"
+          } >> "$GITHUB_STEP_SUMMARY"

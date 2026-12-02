@@ -17,14 +17,29 @@ http://localhost:3000 で起動する。
 ### テスト
 
 ```
-npm run test    # ロジック（374件・約3秒）
-npm run e2e     # ブラウザ実機のスモーク3本
+npm run test    # 単体テスト（Vitest）
+npm run e2e     # ブラウザ実機の E2E（Playwright、Chromium）
 ```
 
-`npm run e2e` は本番ビルドを作ってから Chromium で触る。`next dev` ではなく
+`npm run test` は `lib/`・`app/`・`components/`・`hooks/`・`scripts/` の単体テストを流す。
+全国の路線網（`data/graph.json`）を読む `*.slow.test.ts` も含むので、数秒では終わらない
+（2026-12 時点で約1500件・10秒ほど）。
+
+`npm run e2e` は本番ビルドを作ってから、`e2e/` の spec（地図の表示、検索、境界値、
+モバイルのボトムシート、ハイドレーション、アクセシビリティ、エラーページ、OG メタデータ）を
+Chromium（デスクトップと Pixel 7）で流す。`next dev` ではなく
 本番ビルドなのは、maplibre のワーカー解決が dev と本番で挙動が違い、
 検出したいのが本番側の 404 だから。初回は
 `npx playwright install chromium` が必要。
+
+WebKit（Desktop Safari と iPhone 15）は `E2E_WEBKIT=1` を付けたときだけ足される。
+CI ではこれも merge に必須なので、画面の入力や読み込みの順番を変えたら手元でも流す
+（WebKit は入力が早く、Chromium では出ないハイドレーション前の入力の競合が出る）。
+
+```
+npx playwright install webkit   # 初回だけ
+E2E_WEBKIT=1 npx playwright test --project webkit --project mobile-safari
+```
 
 繰り返し回すときはサーバーを立てたままにすると速い（18秒 → 5秒）。
 `reuseExistingServer` が効いてビルドを飛ばす。
@@ -104,8 +119,12 @@ docker rm -f fare-map-verify
 （Next.js が警告を出す）。standalone 側の COPY 漏れや起動時クラッシュはこの Docker 経路か
 `deploy.yml` のスモークでしか出ない。
 
-CI（`.github/workflows/ci.yml`）は push / PR ごとに lint / format:check / typecheck / test と、
-デスクトップ・モバイル両方の E2E を実行する。
+CI（`.github/workflows/ci.yml`）は push / PR ごとに次のジョブを実行する。
+
+- `test`: lint / format:check / typecheck / test
+- `e2e`: Chromium（デスクトップと Pixel 7）の E2E
+- `e2e-webkit`: WebKit（Desktop Safari と iPhone 15）の E2E。2026-11-28 から merge に必須
+- `lighthouse`: 表示速度の計測。基準を外れても警告だけで、必須のチェックではない
 
 ## 出典・ライセンス
 

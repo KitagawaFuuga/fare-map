@@ -3,7 +3,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { denials, usageRow } from "@/scripts/automation/usage-summary";
+import {
+  deniedTargets,
+  denials,
+  finalText,
+  usageRow,
+} from "@/scripts/automation/usage-summary";
 
 describe("usageRow", () => {
   it("最後の result からターン数とトークン数を表の1行にする", () => {
@@ -138,5 +143,49 @@ describe("--file-read-denials", () => {
     expect(run(join(dir, "none.json"))).toBe("unknown");
     expect(run("")).toBe("unknown");
     expect(run(file("c.json", "{"))).toBe("unknown");
+  });
+});
+
+describe("deniedTargets", () => {
+  const run = (permission_denials: unknown[]) =>
+    deniedTargets([{ type: "result", permission_denials }]);
+
+  it("道具ごとに対象を出し、Bash はコマンドを出す", () => {
+    expect(
+      run([
+        { tool_name: "Read", tool_input: { file_path: "/a/b" } },
+        { tool_name: "Bash", tool_input: { command: "cd /x && git status" } },
+        { tool_name: "WebFetch", tool_input: { url: "https://e.com" } },
+      ]),
+    ).toBe(
+      "- Read `/a/b`\n- Bash `cd /x && git status`\n- WebFetch `https://e.com`",
+    );
+  });
+
+  it("改行とバッククォートを空白にし、200字で切る", () => {
+    const out = run([
+      {
+        tool_name: "Bash",
+        tool_input: { command: `a\`b\nc${"x".repeat(300)}` },
+      },
+    ]);
+    expect(out).toBe(`- Bash \`a b c${"x".repeat(195)}\``);
+  });
+});
+
+describe("finalText", () => {
+  it("最後の result の本文を、上限の長さで切って返す", () => {
+    const messages = [
+      { type: "result", result: "古い" },
+      { type: "result", result: "commit できませんでした" },
+    ];
+    expect(finalText(messages, 100)).toBe("commit できませんでした");
+    expect(finalText(messages, 6)).toBe("commit");
+  });
+
+  it("result が無い・本文が文字列でないときは空", () => {
+    expect(finalText([], 100)).toBe("");
+    expect(finalText([{ type: "result", result: 1 }], 100)).toBe("");
+    expect(finalText(null, 100)).toBe("");
   });
 });

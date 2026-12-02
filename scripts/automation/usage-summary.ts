@@ -66,9 +66,13 @@ function readMessages(path: string): unknown {
 }
 
 function main(): void {
-  // 引数: --header か、--file-read-denials <execution_file>（数か unknown）か、<手順の名前> <execution_file のパス（空でもよい）>
+  // 引数: --header か、--final-text <execution_file> か、--file-read-denials <execution_file>（数か unknown）か、<手順の名前> <execution_file のパス（空でもよい）>
   if (process.argv[2] === "--header") {
     process.stdout.write(`${HEADER}\n`);
+    return;
+  }
+  if (process.argv[2] === "--final-text") {
+    process.stdout.write(finalText(readMessages(process.argv[3] ?? ""), 3000));
     return;
   }
   if (process.argv[2] === "--file-read-denials") {
@@ -86,11 +90,23 @@ function main(): void {
     );
 }
 
-// 原因を追えるよう、拒否された道具と対象（パス・URL）だけを出す。本文は出さない
-function deniedTargets(messages: unknown): string {
-  const result = Array.isArray(messages)
+function lastResult(messages: unknown): unknown {
+  return Array.isArray(messages)
     ? [...messages].reverse().find((m) => isRecord(m) && m.type === "result")
     : undefined;
+}
+
+// commit が無かったときに、理由を Issue に残すための AI の最後の報告。公開の前に sanitize と secret-scan を通す
+export function finalText(messages: unknown, max: number): string {
+  const result = lastResult(messages);
+  return isRecord(result) && typeof result.result === "string"
+    ? result.result.slice(0, max)
+    : "";
+}
+
+// 原因を追えるよう、拒否された道具と対象（パス・URL・Bash のコマンド）だけを出す。ファイルの本文は出さない
+export function deniedTargets(messages: unknown): string {
+  const result = lastResult(messages);
   const list: unknown[] =
     isRecord(result) && Array.isArray(result.permission_denials)
       ? result.permission_denials
@@ -107,6 +123,7 @@ function deniedTargets(messages: unknown): string {
         input.path,
         input.url,
         input.pattern,
+        input.command,
       ].find((v) => typeof v === "string");
       return `- ${clean(d.tool_name)} \`${clean(target)}\``;
     })

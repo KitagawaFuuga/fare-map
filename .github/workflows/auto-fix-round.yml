@@ -145,15 +145,12 @@ jobs:
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           # e2e はビルドを含み、Bash の既定の待ち時間（2分）を超える。作業ディレクトリの外は読ませない
           # （/home/** の deny はリポジトリ自体を塞ぐので使わない）。
-          # 巡回・レビューと違い .git の Read は塞がない。Read の deny はサンドボックスの中のコマンドにも効き、git が
-          # .git を読めず commit できなくなる（2026-12-02 の試運転）。トークンは persist-credentials: false で .git に無く、
-          # .git の書き換えは --disallowedTools で止めている
+          # .git も読ませない。Action が読み取りのトークンを .git/config の origin に書くため。Read の deny はサンドボックスの中の
+          # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
-           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(//home/runner/work/_temp/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
           JSON
-          git config user.name "${APP_SLUG}[bot]"
-          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
 
       - id: claude
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
@@ -171,7 +168,7 @@ jobs:
             --permission-mode default
             --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
             --max-turns 80
-            --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(git add:*),Bash(git commit:*),Bash(git status),Bash(git diff:*),Bash(git log:*),Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
+            --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
             --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts),Bash(git * --output*),Bash(git -c:*)"
 
       - name: Result
@@ -182,9 +179,28 @@ jobs:
           EXEC: ${{ steps.claude.outputs.execution_file }}
           ROUND: ${{ inputs.round }}
           CLAUDE: ${{ steps.claude.outcome }}
+          ISSUE: ${{ inputs.issue }}
         run: |
           out="$RUNNER_TEMP/out"
           mkdir -p "$out"
+          # Claude の変更をここで commit する。メッセージは Claude が .automation-out/commit-msg.txt に書く（1行目が Conventional Commits の形でなければ決まった題にする）。
+          # 名前は Action が git config を上書きするので、commit のときに渡す
+          if [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ] && [ -n "$(git $GIT_SAFE status --porcelain)" ]; then
+            git $GIT_SAFE add -A
+            subject=$(head -n 1 .automation-out/commit-msg.txt 2>/dev/null | tr -d '\r') || subject=""
+            if ! printf '%s' "$subject" | grep -qE '^(fix|feat|test|refactor|docs|chore)(\([^)]*\))?: .{1,100}$'; then
+              subject="fix: #$ISSUE の自動修正"
+            fi
+            {
+              echo "$subject"
+              echo
+              { tail -n +2 .automation-out/commit-msg.txt 2>/dev/null | head -c 3000; } || true
+              echo
+              echo "Refs #$ISSUE"
+            } > "$RUNNER_TEMP/commit-msg.txt"
+            git $GIT_SAFE -c user.name="${APP_SLUG}[bot]" -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
+              commit -q -F "$RUNNER_TEMP/commit-msg.txt"
+          fi
           {
             echo "### 修正（${ROUND} 回目）の使った量"
             node --no-warnings "$TOOLS/usage-summary.ts" --header
@@ -206,12 +222,13 @@ jobs:
             { echo "reason<<$delim"; head -c 5000 .automation-out/no-fix.md | node --no-warnings "$TOOLS/build-context.ts" sanitize; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           elif [ "$(git $GIT_SAFE rev-list --count "$START..HEAD")" = "0" ]; then
             echo "status=no-commit" >> "$GITHUB_OUTPUT"
+            # 変更が1つも無かった
             # 理由が分かるよう、AI の最後の報告を引用で添える（finalize がコメントの前に secret-scan を通す）
             # 公開の Issue に書くので @ を全角にして通知を飛ばさない。添付は補助なので、失敗しても理由の出力は続ける
             last=$(node --no-warnings "$TOOLS/usage-summary.ts" --final-text "$EXEC" | node --no-warnings "$TOOLS/build-context.ts" sanitize | sed 's/@/＠/g') || last=""
             {
               echo "reason<<$delim"
-              echo "修正の commit がありませんでした。"
+              echo "修正の変更がありませんでした。"
               if [ -n "$last" ]; then echo; echo "修正役の最後の報告:"; echo; printf '%s\n' "$last" | sed 's/^/> /'; fi
               echo "$delim"
             } >> "$GITHUB_OUTPUT"

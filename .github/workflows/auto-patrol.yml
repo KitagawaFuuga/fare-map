@@ -121,10 +121,12 @@ jobs:
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           # WebFetch を公式ドキュメントのホストだけに限るフック（リポジトリの .claude/settings.json に足して読まれる）と、
-          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり
+          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり。
+          # ホーム（/home/**）を deny で塞ぐとリポジトリ（/home/runner/work/...）まで読めなくなるので、公式の
+          # blockReadsOutsideWorkingDirectories で外を塞ぎ、中の .git と実行用の _temp を個別に塞ぐ
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/automation/webfetch-guard.ts\""}]}]},
-           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
           JSON
 
       - id: claude
@@ -144,6 +146,18 @@ jobs:
             --max-turns 60
             --json-schema '${{ steps.schema.outputs.json }}'
             --allowedTools "Read(*),Grep,Glob,WebFetch,WebSearch,Bash(npm run lint),Bash(npm run typecheck)"
+
+      # ファイルを読む道具が1回でも拒否されたら、中身を見ないまま出した所見かもしれないので起票しない
+      - name: Read check
+        if: steps.claude.outputs.structured_output != ''
+        env:
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          n=$(node --no-warnings scripts/automation/usage-summary.ts --file-read-denials "$EXEC")
+          if [ "$n" != "0" ]; then
+            echo "::error::ファイルの読み取りが拒否された（$n 回）。設定を見直すまで起票しない"
+            exit 1
+          fi
 
       # 起票は公開される。所見にトークンが混ざっていたら起票せずに止める（実行は失敗になり、要約欄から人が気づく）
       - name: Secret scan

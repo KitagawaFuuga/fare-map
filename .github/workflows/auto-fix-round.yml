@@ -144,9 +144,10 @@ jobs:
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           # e2e はビルドを含み、Bash の既定の待ち時間（2分）を超える。作業ディレクトリの外は読ませない
+          # （/home/** の deny はリポジトリ自体を塞ぐので使わない。auto-patrol.yml と同じ形）
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
-           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
           JSON
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
@@ -376,7 +377,7 @@ jobs:
             "PR=$PR" "ROUND=$ROUND" "ISSUE=$ISSUE" "ISSUE_CONTEXT=@$RUNNER_TEMP/issue.md" > "$RUNNER_TEMP/prompt.md"
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
-          echo '{"permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}' > "$RUNNER_TEMP/settings.json"
+          echo '{"permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}' > "$RUNNER_TEMP/settings.json"
       - id: claude
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
         env:
@@ -401,10 +402,20 @@ jobs:
           EXEC: ${{ steps.claude.outputs.execution_file }}
         run: |
           # レビュー役には書き込みの道具が無いので、ここで動かすスクリプトは main のまま
-          node --no-warnings scripts/automation/review-verdict.ts > "$RUNNER_TEMP/action.txt"
+          # スクリプト自身にも GITHUB_OUTPUT へ書かせると、下で人に回すときに「後に書いた方が勝つ」に頼ることになるので、書くのはここだけにする
+          GITHUB_OUTPUT= node --no-warnings scripts/automation/review-verdict.ts > "$RUNNER_TEMP/action.txt"
           node --no-warnings scripts/automation/review-verdict.ts --markdown > "$RUNNER_TEMP/findings.md"
           delim="EOF_$(openssl rand -hex 16)"
-          if node --no-warnings scripts/automation/secret-scan.ts < "$RUNNER_TEMP/findings.md" > /dev/null; then
+          denied=$(node --no-warnings scripts/automation/usage-summary.ts --file-read-denials "$EXEC")
+          if [ "$denied" = "unknown" ]; then
+            # 実行の記録が無い（レビュー役が途中で止まったなど）。読めたかどうか分からない承認は使わない
+            echo "action=needs-human" >> "$GITHUB_OUTPUT"
+            { echo "findings<<$delim"; echo "レビュー役の実行の記録を読めなかったので、人の確認に回します。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ "$denied" != "0" ]; then
+            # ファイルを読めないまま出した承認は信用しない
+            echo "action=needs-human" >> "$GITHUB_OUTPUT"
+            { echo "findings<<$delim"; echo "レビュー役がファイルの読み取りを拒否された（$denied 回）ので、人の確認に回します。拒否された対象は実行の要約欄にあります。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif node --no-warnings scripts/automation/secret-scan.ts < "$RUNNER_TEMP/findings.md" > /dev/null; then
             cat "$RUNNER_TEMP/action.txt" >> "$GITHUB_OUTPUT"
             { echo "findings<<$delim"; cat "$RUNNER_TEMP/findings.md"; echo "$delim"; } >> "$GITHUB_OUTPUT"
           else

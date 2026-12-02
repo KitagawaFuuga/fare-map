@@ -29,7 +29,7 @@
 - Claude に渡すのは、所有者と App が書いた Issue・コメントだけ。見えない文字と HTML は除いてから渡す（`build-context.ts`）
 - AI の差分が仕組みのファイル（自動化・検証の設定・`CLAUDE.md`・`AGENTS.md`）に触れたら push しない（`check-diff.ts`）
 - 巡回の Web 取得は公式ドキュメントのホストだけ（`webfetch-guard.ts`）
-- Claude には作業ディレクトリの外を読ませも書かせもしない（`blockReadsOutsideWorkingDirectories`・`blockWritesOutsideWorkingDirectories`）。中の `.git` と実行用の `_temp` も読ませない。
+- Claude には作業ディレクトリの外を読ませも書かせもしない（`blockReadsOutsideWorkingDirectories`・`blockWritesOutsideWorkingDirectories`）。実行用の `_temp` も読ませない。`.git` は巡回とレビューでは読ませないが、修正役は git で commit するので読める（Read の deny はサンドボックスの中の git にも効くため）。
   `Read(//home/**)` のような deny は、リポジトリ（`/home/runner/work/...`）まで塞ぐので使わない
 - 拒否された道具の呼び出し（Bash はコマンドも）は実行の要約欄に出る。修正が commit しなかったときは、AI の最後の報告を Issue のコメントに引用する（どちらも secret-scan を通してから）
 - ファイルを読む道具（Read・Grep・Glob）が1回でも拒否されたら、巡回は起票せずに失敗し、レビューは人に回す（中身を見ないまま「問題なし」と返すのを防ぐ）

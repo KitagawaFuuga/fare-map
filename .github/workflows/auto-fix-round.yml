@@ -144,10 +144,13 @@ jobs:
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           # e2e はビルドを含み、Bash の既定の待ち時間（2分）を超える。作業ディレクトリの外は読ませない
-          # （/home/** の deny はリポジトリ自体を塞ぐので使わない。auto-patrol.yml と同じ形）
+          # （/home/** の deny はリポジトリ自体を塞ぐので使わない）。
+          # 巡回・レビューと違い .git の Read は塞がない。Read の deny はサンドボックスの中のコマンドにも効き、git が
+          # .git を読めず commit できなくなる（2026-12-02 の試運転）。トークンは persist-credentials: false で .git に無く、
+          # .git の書き換えは --disallowedTools で止めている
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
-           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(//home/runner/work/_temp/**)"]}}
           JSON
           git config user.name "${APP_SLUG}[bot]"
           git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"

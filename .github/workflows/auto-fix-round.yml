@@ -185,21 +185,37 @@ jobs:
           mkdir -p "$out"
           # Claude の変更をここで commit する。メッセージは Claude が .automation-out/commit-msg.txt に書く（1行目が Conventional Commits の形でなければ決まった題にする）。
           # 名前は Action が git config を上書きするので、commit のときに渡す
-          if [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ] && [ -n "$(git $GIT_SAFE status --porcelain)" ]; then
-            git $GIT_SAFE add -A
-            subject=$(head -n 1 .automation-out/commit-msg.txt 2>/dev/null | tr -d '\r') || subject=""
-            if ! printf '%s' "$subject" | grep -qE '^(fix|feat|test|refactor|docs|chore)(\([^)]*\))?: .{1,100}$'; then
-              subject="fix: #$ISSUE の自動修正"
+          blocked_commit=""
+          commit_failed=""
+          if [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
+            # status・add は clean フィルタのコマンドを動かす。Claude が .gitattributes や .git の設定に filter を仕込むと、
+            # ここ（サンドボックスの外）でコマンドが動くので、フィルタの指定があれば git の作業ツリーに触れる前に止める
+            # （runner 全体の設定には Git LFS の filter.lfs があるので、リポジトリの設定だけを見る）
+            if git $GIT_SAFE config --local --includes --get-regexp '^filter\.' > /dev/null 2>&1 \
+              || grep -rqsE 'filter=' --include=.gitattributes --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.next . \
+              || grep -qsE 'filter=' .git/info/attributes; then
+              blocked_commit="変更に git のフィルタの指定（.gitattributes などの filter=）が含まれていたので、commit しませんでした。"
+            elif [ -n "$(git $GIT_SAFE status --porcelain)" ]; then
+              git $GIT_SAFE add -A
+              subject=$(head -n 1 .automation-out/commit-msg.txt 2>/dev/null | tr -d '\r') || subject=""
+              if ! printf '%s' "$subject" | grep -qE '^(fix|feat|test|refactor|docs|chore)(\([^)]*\))?: .{1,100}$'; then
+                subject="fix: #$ISSUE の自動修正"
+              fi
+              # 本文は AI の文章。Issue を閉じる語・共著者などの trailer は落とし、@ は全角にして通知を飛ばさない
+              {
+                echo "$subject"
+                echo
+                { tail -n +2 .automation-out/commit-msg.txt 2>/dev/null | head -n 50 \
+                  | grep -viE '^[a-z-]+-by:|\b(close[sd]?|fix(e[sd])?|resolve[sd]?):? +[a-z0-9_./-]*#[0-9]+' \
+                  | sed 's/@/＠/g'; } || true
+                echo
+                echo "Refs #$ISSUE"
+              } > "$RUNNER_TEMP/commit-msg.txt"
+              if ! git $GIT_SAFE -c user.name="${APP_SLUG}[bot]" -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
+                commit -q -F "$RUNNER_TEMP/commit-msg.txt"; then
+                commit_failed="ワークフローの commit が失敗しました。"
+              fi
             fi
-            {
-              echo "$subject"
-              echo
-              { tail -n +2 .automation-out/commit-msg.txt 2>/dev/null | head -c 3000; } || true
-              echo
-              echo "Refs #$ISSUE"
-            } > "$RUNNER_TEMP/commit-msg.txt"
-            git $GIT_SAFE -c user.name="${APP_SLUG}[bot]" -c user.email="${APP_SLUG}[bot]@users.noreply.github.com" \
-              commit -q -F "$RUNNER_TEMP/commit-msg.txt"
           fi
           {
             echo "### 修正（${ROUND} 回目）の使った量"
@@ -217,6 +233,13 @@ jobs:
             # 枠切れ・ターンの上限など。途中までの commit は出さない
             echo "status=failed" >> "$GITHUB_OUTPUT"
             { echo "reason<<$delim"; echo "修正の Claude が最後まで終わりませんでした（$CLAUDE）。枠切れかターンの上限の可能性があります。"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ -n "$blocked_commit" ]; then
+            # 仕込みの疑いがあるので、次の晩に試し直さず人に回す
+            echo "status=no-fix" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "$blocked_commit"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ -n "$commit_failed" ]; then
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "$commit_failed"; echo "$delim"; } >> "$GITHUB_OUTPUT"
           elif [ -f .automation-out/no-fix.md ]; then
             echo "status=no-fix" >> "$GITHUB_OUTPUT"
             { echo "reason<<$delim"; head -c 5000 .automation-out/no-fix.md | node --no-warnings "$TOOLS/build-context.ts" sanitize; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"

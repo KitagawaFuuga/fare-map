@@ -139,6 +139,29 @@ describe("--file-read-denials", () => {
     ).toBe("0");
   });
 
+  it("--final-text は最後の報告の本文を出し、読めない記録は空", () => {
+    const final = (p: string) =>
+      execFileSync(
+        process.execPath,
+        [
+          "--no-warnings",
+          "scripts/automation/usage-summary.ts",
+          "--final-text",
+          p,
+        ],
+        { encoding: "utf8" },
+      );
+    expect(
+      final(
+        file(
+          "f.json",
+          JSON.stringify([{ type: "result", result: "直せなかった" }]),
+        ),
+      ),
+    ).toBe("直せなかった");
+    expect(final(join(dir, "none.json"))).toBe("");
+  });
+
   it("ファイルが無い・空のパス・壊れた JSON は unknown", () => {
     expect(run(join(dir, "none.json"))).toBe("unknown");
     expect(run("")).toBe("unknown");

@@ -31,8 +31,11 @@
 
 - ファイルを読む・探すのは Read・Grep・Glob を使う。`cat`・`sed`・`ls`・`grep` などのコマンドは使えない。
 - コマンドは1回に1つだけ、許可された形のまま実行する。`cd` を前に付けない、`&&`・`;`・`|` でつながない、`git -C <パス>` のような指定を足さない（作業ディレクトリはすでにリポジトリの中）。
-- 使えるのは `git add`・`git commit`・`git status`・`git diff`・`git log`、`npm test`・`npm run typecheck`・`npm run lint`・`npm run format`・`npm run format:check`・`npm run e2e`・`npx vitest run`。
-- commit のメッセージは `git commit -m "..."` に直接書く（`$(cat <<EOF ...)` のような書き方は断られる）。
+- 引数を付けてよいのは `git add`・`git commit`・`git diff`・`git log`・`npx vitest run`・`npm run e2e -- ` だけ。
+  `git status`・`npm test`・`npm run typecheck`・`npm run lint`・`npm run format`・`npm run format:check`・`npm run e2e` は、その形のまま引数なしで使う。
+  1つのテストファイルだけ流すときは `npm test -- <file>` ではなく `npx vitest run <file>` を使う。
+- commit のメッセージは `git commit -m "fix: ..." -m "本文"` のように `-m` に直接書く。バッククォートと `$` は入れない（`$(cat <<EOF ...)` のような書き方は断られる）。
+- ファイルの削除と名前の変更（`rm`・`git rm`・`git mv`）はできない。それが要る修正なら、直さずに `.automation-out/no-fix.md` に理由を書いて終える。
 
 ## 大きさ
 

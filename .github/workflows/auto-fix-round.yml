@@ -204,7 +204,8 @@ jobs:
           elif [ "$(git $GIT_SAFE rev-list --count "$START..HEAD")" = "0" ]; then
             echo "status=no-commit" >> "$GITHUB_OUTPUT"
             # 理由が分かるよう、AI の最後の報告を引用で添える（finalize がコメントの前に secret-scan を通す）
-            last=$(node --no-warnings "$TOOLS/usage-summary.ts" --final-text "$EXEC" | node --no-warnings "$TOOLS/build-context.ts" sanitize)
+            # 公開の Issue に書くので @ を全角にして通知を飛ばさない。添付は補助なので、失敗しても理由の出力は続ける
+            last=$(node --no-warnings "$TOOLS/usage-summary.ts" --final-text "$EXEC" | node --no-warnings "$TOOLS/build-context.ts" sanitize | sed 's/@/＠/g') || last=""
             {
               echo "reason<<$delim"
               echo "修正の commit がありませんでした。"

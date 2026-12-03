@@ -19,12 +19,15 @@ import { describe, expect, it } from "vitest";
 // 検出対象: 上記以外の C0 制御文字 (0x00-0x08, 0x0B, 0x0C, 0x0E-0x1F) と DEL (0x7F)
 const TARGET_EXTENSIONS = new Set([".ts", ".tsx", ".json", ".mjs"]);
 const EXCLUDED_DIRS = new Set(["node_modules", ".next", ".git"]);
+// .mcp.json はリポジトリに無い（git で管理しない）設定。自動修正のジョブでは
+// サンドボックスがこの名前を読めないようにしていて、読むと EACCES で落ちる
+const EXCLUDED_FILES = new Set([".mcp.json"]);
 const FORBIDDEN_CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
 
 function collectTargetFiles(dir: string): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir)) {
-    if (EXCLUDED_DIRS.has(entry)) continue;
+    if (EXCLUDED_DIRS.has(entry) || EXCLUDED_FILES.has(entry)) continue;
     const fullPath = path.join(dir, entry);
     const stat = statSync(fullPath);
     if (stat.isDirectory()) {

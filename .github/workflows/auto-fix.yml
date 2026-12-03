@@ -138,7 +138,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
+      # draft を外す操作（gh pr ready）は github.token では権限エラーになる。この操作だけ App のトークンで行う
+      - name: App token for ready
+        id: app-token
+        # 別のブランチから手で起動したときは作らない（そのブランチのスクリプトにトークンを渡さない）
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
       - name: Decide and label
+        env:
+          READY_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           pr="${R2_PR:-$R1_PR}"
           if [ "$R2_RESULT" != "skipped" ]; then
@@ -205,7 +219,7 @@ jobs:
               done
               if timeout 2400 gh pr checks "$pr" --required --watch --fail-fast; then
                 gh pr edit "$pr" --add-label ready-to-merge
-                gh pr ready "$pr" || gh pr comment "$pr" --body "draft を外せませんでした。merge の前に手で外してください。"
+                { [ -n "$READY_TOKEN" ] && GH_TOKEN="$READY_TOKEN" gh pr ready "$pr"; } || gh pr comment "$pr" --body "draft を外せませんでした。merge の前に手で外してください。"
                 gh issue edit "$ISSUE" --remove-label auto:failed --remove-label auto:next --remove-label needs-human || true
               else
                 to_human "レビューは通りましたが、PR の CI（必須チェック）が通りませんでした（または40分で終わりませんでした）。"

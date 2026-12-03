@@ -20,18 +20,20 @@ import { describe, expect, it } from "vitest";
 const TARGET_EXTENSIONS = new Set([".ts", ".tsx", ".json", ".mjs"]);
 const EXCLUDED_DIRS = new Set(["node_modules", ".next", ".git"]);
 // .mcp.json はリポジトリに無い（git で管理しない）設定。自動修正のジョブでは
-// サンドボックスがこの名前を読めないようにしていて、読むと EACCES で落ちる
-const EXCLUDED_FILES = new Set([".mcp.json"]);
+// サンドボックスがこの名前を読めないようにしていて、読むと EACCES で落ちる。
+// 外すのはリポジトリの直下のものだけ（commit に混ざらないことは check-diff.ts が見る）
+const EXCLUDED_ROOT_FILES = new Set([".mcp.json"]);
 const FORBIDDEN_CONTROL_CHARS = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
 
-function collectTargetFiles(dir: string): string[] {
+function collectTargetFiles(dir: string, isRoot = true): string[] {
   const files: string[] = [];
   for (const entry of readdirSync(dir)) {
-    if (EXCLUDED_DIRS.has(entry) || EXCLUDED_FILES.has(entry)) continue;
+    if (EXCLUDED_DIRS.has(entry)) continue;
+    if (isRoot && EXCLUDED_ROOT_FILES.has(entry)) continue;
     const fullPath = path.join(dir, entry);
     const stat = statSync(fullPath);
     if (stat.isDirectory()) {
-      files.push(...collectTargetFiles(fullPath));
+      files.push(...collectTargetFiles(fullPath, false));
     } else if (TARGET_EXTENSIONS.has(path.extname(entry))) {
       files.push(fullPath);
     }

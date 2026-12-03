@@ -81,6 +81,17 @@ describe("checkDiff", () => {
     expect(r.reasons.join()).toContain(".claude/settings.json");
   });
 
+  it("2進のファイル（行数で測れない）を変える差分は、テストの場所でも理由付きで止める", () => {
+    const r = checkDiff("-\t-\tpublic/x.png\n", { tddGuard: false });
+    expect(r.ok).toBe(false);
+    expect(r.reasons.join()).toContain("public/x.png");
+    expect(
+      checkDiff("-\t-\tlib/__tests__/fixtures/a.zip\n", { tddGuard: false }).ok,
+    ).toBe(false);
+    // 2進でない行は止めない（行数 0 の変更も通す）
+    expect(checkDiff("0\t0\tdocs/a.md\n", { tddGuard: false }).ok).toBe(true);
+  });
+
   it("tddGuard のときだけ lib/ などに触れた差分を止める", () => {
     expect(checkDiff("1\t0\tlib/a.ts", { tddGuard: true }).ok).toBe(false);
     expect(checkDiff("1\t0\tlib/a.ts", { tddGuard: false }).ok).toBe(true);

@@ -98,8 +98,15 @@ export function checkDiff(
   numstat: string,
   opts: { tddGuard: boolean },
 ): CheckResult {
-  const paths = parseNumstat(numstat).map((r) => r.path);
+  const rows = parseNumstat(numstat);
+  const paths = rows.map((r) => r.path);
   const reasons: string[] = [];
+  // 2進のファイルは行数の上限に数えられず、レビューの AI も中身を読めないので人に回す
+  const binaries = rows
+    .filter((r) => r.added === null || r.deleted === null)
+    .map((r) => r.path);
+  if (binaries.length > 0)
+    reasons.push(`2進のファイルは中身を確かめられない: ${binaries.join(", ")}`);
   const quoted = paths.filter((p) => p.startsWith('"'));
   if (quoted.length > 0)
     reasons.push(`引用されたパスは中身を確かめられない: ${quoted.join(", ")}`);

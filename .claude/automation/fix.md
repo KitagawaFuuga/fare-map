@@ -59,7 +59,7 @@
 ## してはいけないこと
 
 - 次の仕組みのファイルを変えない（変えると push されず、人に回る）:
-  `.claude/`、`.github/`、`scripts/automation/`、`scripts/hooks/`、`package.json`、`package-lock.json`、`.npmrc`、
+  `.claude/`、`.github/`、`scripts/automation/`、`scripts/hooks/`、`package.json`、`package-lock.json`、`.npmrc`、`.mcp.json`、
   `eslint.config.*`、`tsconfig*.json`、`playwright.config.*`、`vitest*.ts`、`stryker.config.*`、`probity.config.ts`、
   `lighthouserc.json`、`next.config.*`、`postcss.config.*`、`Dockerfile`、`docker-compose*.yml`、`.gitattributes`、`.prettierrc*`、`.prettierignore`、`CLAUDE.md`、`AGENTS.md`
 - 依存を足さない・上げない（`package.json` は仕組みのファイル）。必要なら `no-fix.md` に書く。

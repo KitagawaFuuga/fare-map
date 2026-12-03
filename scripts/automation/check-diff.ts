@@ -26,6 +26,7 @@ const PROTECTED_ROOT_FILES: readonly RegExp[] = [
   /^package\.json$/,
   /^package-lock\.json$/,
   /^\.npmrc$/,
+  /^\.mcp\.json$/,
   /^next\.config\.[^/]+$/,
   /^postcss\.config\.[^/]+$/,
   /^Dockerfile$/,

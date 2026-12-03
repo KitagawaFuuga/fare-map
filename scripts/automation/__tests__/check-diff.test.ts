@@ -43,6 +43,8 @@ describe("touchesProtected", () => {
       "vitest.stryker.config.ts",
       "next.config.ts",
       "Dockerfile",
+      // 自動修正のジョブのワークツリーにだけ現れる MCP の設定。混ざると次の実行に効く
+      ".mcp.json",
     ];
     expect(touchesProtected(paths)).toEqual(paths);
   });

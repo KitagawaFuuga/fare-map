@@ -2,13 +2,14 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkTarget, targetPath } from "../probity-runner";
+import { chainSnapshot, checkTarget, targetPath } from "../probity-runner";
 
 function workspace() {
   const base = realpathSync(
@@ -85,5 +86,37 @@ describe("targetPath: フックの入力から対象のパスを取る", () => {
     );
     expect(targetPath({ tool_input: {} })).toBeNull();
     expect(targetPath("x")).toBeNull();
+  });
+});
+
+describe("chainSnapshot: 確認から Probity が読むまでのあいだに、対象までの道が差し替えられていないかを見る", () => {
+  it("何も変えなければ同じ、まだ無かったファイルができたら変わる", () => {
+    const { root } = workspace();
+    const target = path.join(root, "lib", "new.ts");
+    const before = chainSnapshot(root, target);
+    expect(chainSnapshot(root, target)).toBe(before);
+    writeFileSync(target, "x");
+    expect(chainSnapshot(root, target)).not.toBe(before);
+  });
+
+  it("ファイルを消して作り直したら変わる（別のファイルになった）", () => {
+    const { root } = workspace();
+    const target = path.join(root, "lib", "a.ts");
+    const before = chainSnapshot(root, target);
+    rmSync(target);
+    writeFileSync(target, "export const a = 1;\n");
+    expect(chainSnapshot(root, target)).not.toBe(before);
+  });
+
+  it("途中のディレクトリをシンボリックリンクに差し替えたら変わる", () => {
+    const { root, base } = workspace();
+    mkdirSync(path.join(base, "elsewhere"));
+    const dir = path.join(root, "lib", "sub");
+    mkdirSync(dir);
+    const target = path.join(dir, "t.ts");
+    const before = chainSnapshot(root, target);
+    rmSync(dir, { recursive: true });
+    if (!trySymlink(path.join(base, "elsewhere"), dir, true)) return;
+    expect(chainSnapshot(root, target)).not.toBe(before);
   });
 });

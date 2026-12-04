@@ -27,18 +27,24 @@ function inside(base: string, abs: string): string | null {
     : rel;
 }
 
-// 止める理由を返す。通すなら null
-export function checkTarget(root: string, target: string): string | null {
+// リポジトリから対象までの道（各段の絶対パス）。リポジトリの外なら null
+function chain(root: string, target: string): string[] | null {
   const given = path.resolve(root);
   const real = realpathSync(given);
   const abs = path.resolve(given, target);
   // 対象はリポジトリの書き方（実パスかどうか）のどちらで渡ってきてもよい
   const base = inside(given, abs) !== null ? given : real;
   const rel = inside(base, abs);
-  if (rel === null) return `${target} はリポジトリの外を指している`;
+  if (rel === null) return null;
   let cur = base;
-  for (const seg of rel.split(path.sep)) {
-    cur = path.join(cur, seg);
+  return rel.split(path.sep).map((seg) => (cur = path.join(cur, seg)));
+}
+
+// 止める理由を返す。通すなら null
+export function checkTarget(root: string, target: string): string | null {
+  const steps = chain(root, target);
+  if (steps === null) return `${target} はリポジトリの外を指している`;
+  for (const cur of steps) {
     try {
       if (lstatSync(cur).isSymbolicLink())
         return `${target} はシンボリックリンクを通っている（${cur}）`;
@@ -48,6 +54,25 @@ export function checkTarget(root: string, target: string): string | null {
     }
   }
   return null;
+}
+
+// 道の各段の正体（デバイスと inode と種類）。確認のあとで差し替えられていないかを、Probity の後に比べる
+export function chainSnapshot(root: string, target: string): string {
+  const steps = chain(root, target);
+  if (steps === null) return "outside";
+  const parts: string[] = [];
+  for (const cur of steps) {
+    try {
+      const s = lstatSync(cur, { bigint: true });
+      parts.push(
+        `${String(s.dev)}:${String(s.ino)}:${s.isSymbolicLink() ? "l" : s.isDirectory() ? "d" : "f"}`,
+      );
+    } catch {
+      parts.push("-");
+      break;
+    }
+  }
+  return parts.join("/");
 }
 
 function deny(reason: string): void {
@@ -74,10 +99,25 @@ async function main(): Promise<void> {
     deny("フックの入力を読めない");
     return;
   }
-  const root = isRecord(payload) ? payload.cwd : undefined;
+  // 基準はジョブが決めたリポジトリの場所。入力の cwd は修正役の cd で動くので使わない
+  const root = process.env.CLAUDE_PROJECT_DIR ?? "";
   const target = targetPath(payload);
-  if (typeof root !== "string" || target === null) {
-    deny("作業ディレクトリか対象のパスが無い");
+  if (root === "" || target === null) {
+    deny("リポジトリの場所か対象のパスが無い");
+    return;
+  }
+  if (realpathSync(root) !== path.resolve(root)) {
+    deny("リポジトリの場所がシンボリックリンクを通っている");
+    return;
+  }
+  // Probity は相対パスを入力の cwd で解く。cwd がリポジトリでない・対象が相対なら、ここでの確認と食い違うので止める
+  const cwd = isRecord(payload) ? payload.cwd : undefined;
+  if (
+    typeof cwd !== "string" ||
+    path.resolve(cwd) !== path.resolve(root) ||
+    !path.isAbsolute(target)
+  ) {
+    deny("作業ディレクトリがリポジトリでないか、対象が相対パス");
     return;
   }
   const reason = checkTarget(root, target);
@@ -85,6 +125,7 @@ async function main(): Promise<void> {
     deny(reason);
     return;
   }
+  const before = chainSnapshot(root, target);
   const r = spawnSync(
     process.execPath,
     [
@@ -113,6 +154,14 @@ async function main(): Promise<void> {
   );
   if (r.error !== undefined || r.status !== 0) {
     deny(`Probity が異常終了した（${String(r.status)}）`);
+    return;
+  }
+  // 確認のあと、Probity が読むまでのあいだに道が差し替えられていたら、Probity の答え（読んだ中身を含みうる）を返さない
+  if (
+    checkTarget(root, target) !== null ||
+    chainSnapshot(root, target) !== before
+  ) {
+    deny("確認のあとで対象までの道が変わった");
     return;
   }
   process.stdout.write(r.stdout);

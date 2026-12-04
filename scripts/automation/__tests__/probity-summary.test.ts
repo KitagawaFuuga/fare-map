@@ -1,16 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { probitySummary } from "@/scripts/automation/probity-summary";
 
-const entry = (filePath: string, response: unknown) =>
+const entry = (
+  filePath: string,
+  response: unknown,
+  trace: unknown[] = [],
+  pathKey = "file_path",
+) =>
   JSON.stringify({
     datetime: "2026-12-04T00:00:00.000Z",
     request: {
       hook_event_name: "PreToolUse",
       tool_name: "Edit",
-      tool_input: { file_path: filePath },
+      tool_input: { [pathKey]: filePath },
     },
     response,
-    trace: [],
+    trace,
   });
 
 const deny = (reason: string) => ({
@@ -21,17 +26,27 @@ const deny = (reason: string) => ({
   },
 });
 
+// Probity の engine が残す trace の最後の1件
+const evaluated = [
+  {
+    kind: "rule-evaluated",
+    rule: "enforce-tdd",
+    result: { kind: "violation" },
+  },
+];
+const ruleFailed = [{ kind: "rule-failed", rule: "enforce-tdd", reason: "x" }];
+
 describe("probitySummary", () => {
-  it("ログが無ければ、呼ばれなかったと書く", () => {
+  it("ログが無ければ、呼ばれなかったか PROBITY_LOG が届いていないと書く", () => {
     expect(probitySummary(undefined)).toBe(
-      "Probity: 呼ばれなかった（ログが無い）",
+      "Probity: ログが無い（呼ばれなかった、または PROBITY_LOG が届いていない）",
     );
   });
 
   it("呼ばれた回数と止めた回数を数え、止めたファイルと理由を並べる", () => {
     const log = [
       entry("/repo/lib/a.ts", ""),
-      entry("/repo/lib/b.ts", deny("no failing test")),
+      entry("/repo/lib/b.ts", deny("no failing test"), evaluated),
       entry("/repo/lib/__tests__/b.test.ts", ""),
       // deny 以外の判断（allow など）は止めたに数えない
       entry("/repo/lib/c.ts", {
@@ -45,9 +60,28 @@ describe("probitySummary", () => {
       [
         "Probity: 呼ばれた 4 回・止めた 1 回",
         "",
-        "- `/repo/lib/b.ts`: no failing test",
+        "- `/repo/lib/b.ts`（判定）: no failing test",
       ].join("\n"),
     );
+  });
+
+  it("止めた理由が判定か、規則の失敗か、Probity 自体の失敗かを trace から見分ける", () => {
+    const log = [
+      entry("/repo/lib/a.ts", deny("violation"), evaluated),
+      entry("/repo/lib/b.ts", deny("rule error: auth"), ruleFailed),
+      // 設定を読めないなど、規則に入る前の失敗は trace が空のまま止める
+      entry("/repo/lib/c.ts", deny("Cannot find module")),
+    ].join("\n");
+    expect(probitySummary(log).split("\n").slice(2)).toEqual([
+      "- `/repo/lib/a.ts`（判定）: violation",
+      "- `/repo/lib/b.ts`（規則の失敗）: rule error: auth",
+      "- `/repo/lib/c.ts`（Probity の失敗）: Cannot find module",
+    ]);
+  });
+
+  it("NotebookEdit のように notebook_path で渡されたパスも出す", () => {
+    const log = entry("/repo/a.ipynb", deny("v"), evaluated, "notebook_path");
+    expect(probitySummary(log)).toContain("- `/repo/a.ipynb`（判定）: v");
   });
 
   it("理由の改行・バッククォートは空白にし、200字で切る。壊れた行は数えない", () => {
@@ -64,6 +98,6 @@ describe("probitySummary", () => {
     const line = out.split("\n")[2] ?? "";
     expect(line).not.toMatch(/\n|`auth`/);
     expect(line).toContain("rule error:  auth  failed");
-    expect(line.length).toBeLessThan(230);
+    expect(line.length).toBeLessThan(240);
   });
 });

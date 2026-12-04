@@ -19,8 +19,19 @@ function parseLine(line: string): unknown {
 const clean = (v: unknown) =>
   typeof v === "string" ? v.replace(/[`\r\n]/g, " ").slice(0, 200) : "?";
 
+// 止めた理由の出どころ。engine は止めた規則の trace を最後に積む。
+// 規則に入る前の失敗（設定を読めない等）は trace が空のまま、理由に接頭辞なしで止める
+function blockKind(trace: unknown): string {
+  const last = Array.isArray(trace) ? (trace.at(-1) as unknown) : undefined;
+  if (isRecord(last) && last.kind === "rule-evaluated") return "判定";
+  if (isRecord(last) && last.kind === "rule-failed") return "規則の失敗";
+  return "Probity の失敗";
+}
+
 export function probitySummary(log: string | undefined): string {
-  if (log === undefined) return "Probity: 呼ばれなかった（ログが無い）";
+  // ログはフックが終わってから書かれる。フックが呼ばれない・PROBITY_LOG が届かない・時間切れのどれでも無くなる
+  if (log === undefined)
+    return "Probity: ログが無い（呼ばれなかった、または PROBITY_LOG が届いていない）";
   const entries = log
     .split("\n")
     .filter((l) => l.trim() !== "")
@@ -34,7 +45,7 @@ export function probitySummary(log: string | undefined): string {
         ? e.request.tool_input
         : {};
     return [
-      `- \`${clean(input.file_path)}\`: ${clean(out.permissionDecisionReason)}`,
+      `- \`${clean(input.file_path ?? input.notebook_path)}\`（${blockKind(e.trace)}）: ${clean(out.permissionDecisionReason)}`,
     ];
   });
   const head = `Probity: 呼ばれた ${String(entries.length)} 回・止めた ${String(blocks.length)} 回`;

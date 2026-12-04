@@ -224,7 +224,8 @@ jobs:
             node --no-warnings "$TOOLS/usage-summary.ts" --header
             node --no-warnings "$TOOLS/usage-summary.ts" "fix$ROUND" "$EXEC"
             echo
-            node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/probity.jsonl"
+            # 診断のための行なので、失敗しても手順を止めない
+            node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/probity.jsonl" || echo "Probity: 要約できなかった"
           } > "$RUNNER_TEMP/summary.md"
           # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
           if node --no-warnings "$TOOLS/secret-scan.ts" < "$RUNNER_TEMP/summary.md" > /dev/null; then

@@ -148,7 +148,7 @@ jobs:
           # .git も読ませない。Action が読み取りのトークンを .git/config の origin に書くため。Read の deny はサンドボックスの中の
           # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
-          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
+          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"},
            "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]},
            "sandbox":{"filesystem":{"denyRead":["/home/runner/work/_temp","/home/runner/work/_temp/**"],"denyWrite":["/home/runner/work/_temp","/home/runner/work/_temp/**"]}}}
           JSON
@@ -210,7 +210,7 @@ jobs:
             --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
             --max-turns 80
             --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
-            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts)"
+            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts),Task,Agent"
 
       # トークンは Claude の実行の間だけ置く
       - name: Remove hook token
@@ -233,9 +233,17 @@ jobs:
           # 名前は Action が git config を上書きするので、commit のときに渡す
           blocked_commit=""
           commit_failed=""
-          # サンドボックスの検査の結果（npm test の中で書かれる。ok・breach。無ければ npm test が流れていない）
-          probe=$(head -c 20 .automation-out/sandbox-probe.txt 2>/dev/null | tr -cd 'a-z') || probe=""
-          if [ "$probe" = "breach" ]; then
+          # .automation-out は修正役が書く。シンボリックリンクだと、ここ（サンドボックスの外）で読むときに外のファイルを指せるので、読む前に見る
+          probe=""
+          if [ -n "$(find .automation-out -type l 2>/dev/null | head -n 1)" ]; then
+            blocked_commit=".automation-out にシンボリックリンクがあったので、commit しませんでした。"
+          else
+            # サンドボックスの検査の結果（npm test の中で書かれる。ok・breach。無ければ npm test が流れていない）
+            probe=$(head -c 20 .automation-out/sandbox-probe.txt 2>/dev/null | tr -cd 'a-z') || probe=""
+          fi
+          if [ -n "$blocked_commit" ]; then
+            :
+          elif [ "$probe" = "breach" ]; then
             blocked_commit="サンドボックスの中から、フックの置き場所（Probity の判定役のトークンがある）を読めた、または書けました。commit せずに人に回します。Claude のトークンを作り直し、サンドボックスの設定を見直してください。"
           elif [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
             # status・add は clean フィルタのコマンドを動かす。Claude が .gitattributes や .git の設定に filter を仕込むと、
@@ -284,7 +292,11 @@ jobs:
             echo "### 修正（${ROUND} 回目）: 要約に秘密情報らしいものがあったので載せない" >> "$GITHUB_STEP_SUMMARY"
           fi
           delim="EOF_$(openssl rand -hex 16)"
-          if [ "$CLAUDE" != "success" ]; then
+          if [ "$probe" = "breach" ]; then
+            # 途中で終わった実行でも、破れたことは人に回す（次の晩に試し直さない）
+            echo "status=no-fix" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "$blocked_commit"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ "$CLAUDE" != "success" ]; then
             # 枠切れ・ターンの上限など。途中までの commit は出さない
             echo "status=failed" >> "$GITHUB_OUTPUT"
             { echo "reason<<$delim"; echo "修正の Claude が最後まで終わりませんでした（$CLAUDE）。枠切れかターンの上限の可能性があります。"; echo "$delim"; } >> "$GITHUB_OUTPUT"

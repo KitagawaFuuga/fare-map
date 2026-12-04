@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "npx --no-install probity --agent claude-code ${PROBITY_LOG:+--debug \"$PROBITY_LOG\"}"
+            "command": "if [ -n \"$AUTOMATION_HOOKS_HOME\" ]; then CLAUDE_CODE_OAUTH_TOKEN=$(cat \"$AUTOMATION_HOOKS_HOME/token\"); export CLAUDE_CODE_OAUTH_TOKEN; exec node \"$AUTOMATION_HOOKS_HOME/node_modules/@nizos/probity/dist/bin.js\" --agent claude-code --config \"$AUTOMATION_HOOKS_HOME/probity.config.mjs\" --debug \"$AUTOMATION_HOOKS_HOME/probity.jsonl\"; else exec npx --no-install probity --agent claude-code; fi"
           }
         ]
       },
@@ -15,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/hooks/guard-shell-writes.ts\""
+            "command": "node --no-warnings \"${AUTOMATION_HOOKS_HOME:-$CLAUDE_PROJECT_DIR}/scripts/hooks/guard-shell-writes.ts\""
           }
         ]
       }

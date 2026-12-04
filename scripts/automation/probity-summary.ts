@@ -21,17 +21,25 @@ const clean = (v: unknown) =>
 
 // 止めた理由の出どころ。engine は止めた規則の trace を最後に積む。
 // 規則に入る前の失敗（設定を読めない等）は trace が空のまま、理由に接頭辞なしで止める
-function blockKind(trace: unknown): string {
+// 判定役（AI）の呼び出しや出力の読み取りの失敗は、Probity の中で violation に変わり trace 上は判定に見える。
+// その理由の書き出しは決まっているので、先頭で見分ける（dist/vendors/to-verdict.js・claude-code/agent.js）
+const VALIDATOR_FAILURE =
+  /^(Probity: )?(could not parse verdict from validator output|validator returned unexpected shape|no result message received|expected string result from validator|enforceTdd: no AI agent available)/;
+
+function blockKind(trace: unknown, reason: unknown): string {
   const last = Array.isArray(trace) ? (trace.at(-1) as unknown) : undefined;
-  if (isRecord(last) && last.kind === "rule-evaluated") return "判定";
+  if (isRecord(last) && last.kind === "rule-evaluated")
+    return typeof reason === "string" && VALIDATOR_FAILURE.test(reason)
+      ? "判定役の失敗"
+      : "判定";
   if (isRecord(last) && last.kind === "rule-failed") return "規則の失敗";
   return "Probity の失敗";
 }
 
 export function probitySummary(log: string | undefined): string {
-  // ログはフックが終わってから書かれる。フックが呼ばれない・PROBITY_LOG が届かない・時間切れのどれでも無くなる
+  // ログはフックが終わってから書かれる。フックが呼ばれない・AUTOMATION_HOOKS_HOME が届かない・時間切れのどれでも無くなる
   if (log === undefined)
-    return "Probity: ログが無い（呼ばれなかった、または PROBITY_LOG が届いていない）";
+    return "Probity: ログが無い（呼ばれなかった、または AUTOMATION_HOOKS_HOME が届いていない）";
   const entries = log
     .split("\n")
     .filter((l) => l.trim() !== "")
@@ -45,7 +53,7 @@ export function probitySummary(log: string | undefined): string {
         ? e.request.tool_input
         : {};
     return [
-      `- \`${clean(input.file_path ?? input.notebook_path)}\`（${blockKind(e.trace)}）: ${clean(out.permissionDecisionReason)}`,
+      `- \`${clean(input.file_path ?? input.notebook_path)}\`（${blockKind(e.trace, out.permissionDecisionReason)}）: ${clean(out.permissionDecisionReason)}`,
     ];
   });
   const head = `Probity: 呼ばれた ${String(entries.length)} 回・止めた ${String(blocks.length)} 回`;

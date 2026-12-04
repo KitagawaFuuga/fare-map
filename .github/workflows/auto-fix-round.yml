@@ -149,15 +149,48 @@ jobs:
           # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
-           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]},
+           "sandbox":{"filesystem":{"denyWrite":["/home/runner/work/_temp/**"]}}}
           JSON
+
+      # フックはサンドボックスの外で動き、環境変数の消去（SCRUB）で Claude のトークンも消える。そのため
+      # Probity の判定役が「Not logged in」で全部止まった（2026-12-04、#77）。
+      # トークンは、Claude の道具とサンドボックスから読めない $RUNNER_TEMP に置き、フックだけが読む。
+      # サンドボックスはリポジトリの中（node_modules・scripts/hooks・probity.config.ts）に書けるので、
+      # フックはそこからでなく、Claude が動く前にここへ写した main の版から動かす（.claude/settings.json の AUTOMATION_HOOKS_HOME）
+      - name: Hooks home
+        env:
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          h="$RUNNER_TEMP/hooks-home"
+          mkdir -p "$h/scripts/hooks"
+          # node_modules は Branch より前に main で npm ci したもの。続きのブランチに切り替わっていても、フックの元は main から取る
+          cp -a node_modules "$h/"
+          git $GIT_SAFE show origin/main:probity.config.ts > "$h/probity.main.config.ts"
+          # Probity は files の型を設定ファイルのディレクトリ基準で当てる。写した先のままだと lib/** に何も当たらず
+          # 全部素通りになるので、リポジトリを指すように型を付け替えた包みを書く（フックは --config でこれを読む）
+          node - "$h" "$GITHUB_WORKSPACE" <<'JS'
+          const fs = require("fs");
+          const path = require("path");
+          const [home, workspace] = process.argv.slice(2);
+          const rel = path.relative(home, workspace).split(path.sep).join("/");
+          fs.writeFileSync(path.join(home, "probity.config.mjs"), [
+            'import base from "./probity.main.config.ts";',
+            "const rel = " + JSON.stringify(rel) + ";",
+            'const anchor = (g) => (g.startsWith("!") ? "!" + anchor(g.slice(1)) : g.startsWith("**") ? g : rel + "/" + g);',
+            "export default { ...base, rules: base.rules.map((r) => (typeof r === \"function\" || !r.files ? r : { ...r, files: r.files.map(anchor) })) };",
+            "",
+          ].join(String.fromCharCode(10)));
+          JS
+          git $GIT_SAFE show origin/main:scripts/hooks/guard-shell-writes.ts > "$h/scripts/hooks/guard-shell-writes.ts"
+          ( umask 077; printf '%s' "$TOKEN" > "$h/token" )
 
       - id: claude
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
-          # Probity のフックが呼ばれた記録（.claude/settings.json が --debug に渡す）。リポジトリの外に置き、commit に混ぜない
-          PROBITY_LOG: ${{ runner.temp }}/probity.jsonl
+          # フックの置き場所。Probity の記録（probity.jsonl）もここに書かれ、commit に混ざらない
+          AUTOMATION_HOOKS_HOME: ${{ runner.temp }}/hooks-home
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 読み取りだけのトークン。push と PR は publish ジョブが App のトークンで行う
@@ -172,6 +205,11 @@ jobs:
             --max-turns 80
             --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
             --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts)"
+
+      # トークンは Claude の実行の間だけ置く
+      - name: Remove hook token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/hooks-home/token"
 
       - name: Result
         id: result
@@ -225,7 +263,7 @@ jobs:
             node --no-warnings "$TOOLS/usage-summary.ts" "fix$ROUND" "$EXEC"
             echo
             # 診断のための行なので、失敗しても手順を止めない
-            node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/probity.jsonl" || echo "Probity: 要約できなかった"
+            node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/hooks-home/probity.jsonl" || echo "Probity: 要約できなかった"
           } > "$RUNNER_TEMP/summary.md"
           # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
           if node --no-warnings "$TOOLS/secret-scan.ts" < "$RUNNER_TEMP/summary.md" > /dev/null; then

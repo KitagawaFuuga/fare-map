@@ -37,9 +37,9 @@ const evaluated = [
 const ruleFailed = [{ kind: "rule-failed", rule: "enforce-tdd", reason: "x" }];
 
 describe("probitySummary", () => {
-  it("ログが無ければ、呼ばれなかったか PROBITY_LOG が届いていないと書く", () => {
+  it("ログが無ければ、呼ばれなかったか AUTOMATION_HOOKS_HOME が届いていないと書く", () => {
     expect(probitySummary(undefined)).toBe(
-      "Probity: ログが無い（呼ばれなかった、または PROBITY_LOG が届いていない）",
+      "Probity: ログが無い（呼ばれなかった、または AUTOMATION_HOOKS_HOME が届いていない）",
     );
   });
 
@@ -76,6 +76,43 @@ describe("probitySummary", () => {
       "- `/repo/lib/a.ts`（判定）: violation",
       "- `/repo/lib/b.ts`（規則の失敗）: rule error: auth",
       "- `/repo/lib/c.ts`（Probity の失敗）: Cannot find module",
+    ]);
+  });
+
+  it("判定役の出力を読めなかったときは、trace 上は判定でも「判定役の失敗」とする", () => {
+    // 2026-12-04 の #77: 判定役がログインしておらず、この理由で全部止まった
+    const log = [
+      entry(
+        "/repo/lib/a.ts",
+        deny(
+          "Probity: could not parse verdict from validator output: Not logged in",
+        ),
+        evaluated,
+      ),
+      entry(
+        "/repo/lib/b.ts",
+        deny("validator returned unexpected shape at kind: x"),
+        evaluated,
+      ),
+      entry(
+        "/repo/lib/c.ts",
+        deny("no result message received: SDK query stream ended"),
+        evaluated,
+      ),
+      // 判定の文中に同じ語があっても、先頭でなければ判定のまま
+      entry(
+        "/repo/lib/d.ts",
+        deny(
+          "Probity: test says could not parse verdict from validator output",
+        ),
+        evaluated,
+      ),
+    ].join("\n");
+    expect(probitySummary(log).split("\n").slice(2)).toEqual([
+      "- `/repo/lib/a.ts`（判定役の失敗）: Probity: could not parse verdict from validator output: Not logged in",
+      "- `/repo/lib/b.ts`（判定役の失敗）: validator returned unexpected shape at kind: x",
+      "- `/repo/lib/c.ts`（判定役の失敗）: no result message received: SDK query stream ended",
+      "- `/repo/lib/d.ts`（判定）: Probity: test says could not parse verdict from validator output",
     ]);
   });
 

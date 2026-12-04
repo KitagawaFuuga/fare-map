@@ -169,7 +169,7 @@ jobs:
             --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
             --max-turns 80
             --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
-            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts),Bash(git * --output*),Bash(git -c:*)"
+            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts)"
 
       - name: Result
         id: result

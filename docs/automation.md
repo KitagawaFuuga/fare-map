@@ -75,5 +75,7 @@ Actions の画面でワークフローを無効にしても止まる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。
 9. 最初は、`lib/` `app/` `components/` `hooks/` を変える修正はすべて人に回る（TDD の強制の Probity が CI の Claude で動くか、まだ確かめていないため）。
-   修正の実行ログで、Edit のたびに Probity のフックが動いていることを確かめたら、変数 `AUTOMATION_PROBITY_VERIFIED=true` にする。
+   修正の実行の要約欄に「Probity: 呼ばれた N 回・止めた M 回」が出る（`PROBITY_LOG` に書かれたフックの記録から作る）。
+   止めた行には、理由の出どころ（判定・規則の失敗・Probity の失敗）が付く。失敗は認証や設定の読み込みで判定まで届かなかったことを表す。
+   `lib/` を変える修正で、呼ばれた回数が 0 でなく、止めた行が「判定」だけ（失敗が無い）であることを確かめたら、変数 `AUTOMATION_PROBITY_VERIFIED=true` にする。
 10. schedule の実行者が人でないと claude-code-action が止まる。Dependabot がワークフローを更新した後の定期実行が通るかを、最初の更新のあとで確かめる。

@@ -150,7 +150,7 @@ jobs:
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
            "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]},
-           "sandbox":{"filesystem":{"denyWrite":["/home/runner/work/_temp/**"]}}}
+           "sandbox":{"filesystem":{"denyRead":["/home/runner/work/_temp","/home/runner/work/_temp/**"],"denyWrite":["/home/runner/work/_temp","/home/runner/work/_temp/**"]}}}
           JSON
 
       # フックはサンドボックスの外で動き、環境変数の消去（SCRUB）で Claude のトークンも消える。そのため
@@ -183,7 +183,11 @@ jobs:
           ].join(String.fromCharCode(10)));
           JS
           git $GIT_SAFE show origin/main:scripts/hooks/guard-shell-writes.ts > "$h/scripts/hooks/guard-shell-writes.ts"
+          # Probity の前に、対象がシンボリックリンク越しにリポジトリの外（このトークンなど）を指していないかを見る包み
+          git $GIT_SAFE show origin/main:scripts/hooks/probity-runner.ts > "$h/scripts/hooks/probity-runner.ts"
           ( umask 077; printf '%s' "$TOKEN" > "$h/token" )
+          # サンドボックスの検査（sandbox-probe.test.ts）が読もうとする目印。中身は秘密ではない
+          echo canary > "$h/canary"
 
       - id: claude
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
@@ -191,6 +195,8 @@ jobs:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           # フックの置き場所。Probity の記録（probity.jsonl）もここに書かれ、commit に混ざらない
           AUTOMATION_HOOKS_HOME: ${{ runner.temp }}/hooks-home
+          # サンドボックスの中の npm test が、ここを読めず書けないことを確かめる（sandbox-probe.test.ts）
+          AUTOMATION_SANDBOX_PROBE: ${{ runner.temp }}/hooks-home
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 読み取りだけのトークン。push と PR は publish ジョブが App のトークンで行う
@@ -227,7 +233,11 @@ jobs:
           # 名前は Action が git config を上書きするので、commit のときに渡す
           blocked_commit=""
           commit_failed=""
-          if [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
+          # サンドボックスの検査の結果（npm test の中で書かれる。ok・breach。無ければ npm test が流れていない）
+          probe=$(head -c 20 .automation-out/sandbox-probe.txt 2>/dev/null | tr -cd 'a-z') || probe=""
+          if [ "$probe" = "breach" ]; then
+            blocked_commit="サンドボックスの中から、フックの置き場所（Probity の判定役のトークンがある）を読めた、または書けました。commit せずに人に回します。Claude のトークンを作り直し、サンドボックスの設定を見直してください。"
+          elif [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
             # status・add は clean フィルタのコマンドを動かす。Claude が .gitattributes や .git の設定に filter を仕込むと、
             # ここ（サンドボックスの外）でコマンドが動くので、フィルタの指定があれば git の作業ツリーに触れる前に止める
             # （runner 全体の設定には Git LFS の filter.lfs があるので、リポジトリの設定だけを見る）
@@ -264,6 +274,8 @@ jobs:
             echo
             # 診断のための行なので、失敗しても手順を止めない
             node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/hooks-home/probity.jsonl" || echo "Probity: 要約できなかった"
+            echo
+            echo "サンドボックスの検査（フックの置き場所を読めず書けないか）: ${probe:-結果なし（npm test が流れていない）}"
           } > "$RUNNER_TEMP/summary.md"
           # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
           if node --no-warnings "$TOOLS/secret-scan.ts" < "$RUNNER_TEMP/summary.md" > /dev/null; then

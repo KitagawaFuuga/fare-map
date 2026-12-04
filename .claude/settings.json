@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ -n \"$AUTOMATION_HOOKS_HOME\" ]; then CLAUDE_CODE_OAUTH_TOKEN=$(cat \"$AUTOMATION_HOOKS_HOME/token\"); export CLAUDE_CODE_OAUTH_TOKEN; exec node \"$AUTOMATION_HOOKS_HOME/node_modules/@nizos/probity/dist/bin.js\" --agent claude-code --config \"$AUTOMATION_HOOKS_HOME/probity.config.mjs\" --debug \"$AUTOMATION_HOOKS_HOME/probity.jsonl\"; else exec npx --no-install probity --agent claude-code; fi"
+            "command": "if [ -n \"$AUTOMATION_HOOKS_HOME\" ]; then node --no-warnings \"$AUTOMATION_HOOKS_HOME/scripts/hooks/probity-runner.ts\" || { echo 'Probity の包みが起動できない' >&2; exit 2; }; else exec npx --no-install probity --agent claude-code; fi"
           }
         ]
       },

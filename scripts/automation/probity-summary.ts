@@ -22,9 +22,10 @@ const clean = (v: unknown) =>
 // 止めた理由の出どころ。engine は止めた規則の trace を最後に積む。
 // 規則に入る前の失敗（設定を読めない等）は trace が空のまま、理由に接頭辞なしで止める
 // 判定役（AI）の呼び出しや出力の読み取りの失敗は、Probity の中で violation に変わり trace 上は判定に見える。
-// その理由の書き出しは決まっているので、先頭で見分ける（dist/vendors/to-verdict.js・claude-code/agent.js）
+// その理由の書き出しは決まっているので、先頭で見分ける（dist/vendors/to-verdict.js・claude-code/agent.js・Agent SDK のプロセスの終了）。
+// SDK がほかの文言で投げた失敗は「判定」に見えるので、確かめるときは理由も読む
 const VALIDATOR_FAILURE =
-  /^(Probity: )?(could not parse verdict from validator output|validator returned unexpected shape|no result message received|expected string result from validator|enforceTdd: no AI agent available)/;
+  /^(Probity: )?(could not parse verdict from validator output|validator returned unexpected shape|no result message received|expected string result from validator|enforceTdd: no AI agent available|Claude Code process exited|Claude Code executable not found)/;
 
 function blockKind(trace: unknown, reason: unknown): string {
   const last = Array.isArray(trace) ? (trace.at(-1) as unknown) : undefined;

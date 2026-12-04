@@ -99,6 +99,12 @@ describe("probitySummary", () => {
         deny("no result message received: SDK query stream ended"),
         evaluated,
       ),
+      // SDK が投げた失敗（判定役のプロセスが落ちた）も Probity の中で violation になる
+      entry(
+        "/repo/lib/e.ts",
+        deny("Claude Code process exited with code 1"),
+        evaluated,
+      ),
       // 判定の文中に同じ語があっても、先頭でなければ判定のまま
       entry(
         "/repo/lib/d.ts",
@@ -112,6 +118,7 @@ describe("probitySummary", () => {
       "- `/repo/lib/a.ts`（判定役の失敗）: Probity: could not parse verdict from validator output: Not logged in",
       "- `/repo/lib/b.ts`（判定役の失敗）: validator returned unexpected shape at kind: x",
       "- `/repo/lib/c.ts`（判定役の失敗）: no result message received: SDK query stream ended",
+      "- `/repo/lib/e.ts`（判定役の失敗）: Claude Code process exited with code 1",
       "- `/repo/lib/d.ts`（判定）: Probity: test says could not parse verdict from validator output",
     ]);
   });

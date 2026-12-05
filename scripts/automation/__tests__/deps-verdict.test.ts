@@ -693,3 +693,119 @@ describe("renderComment", () => {
     expect(out).not.toContain("npmjs.com/package/x");
   });
 });
+
+describe("fix round 1", () => {
+  const opts = { pr: 42, prose: null, usage: {}, screensUrl: null };
+  const failing = () =>
+    decideNpm([npm("foo", { toInfo: info({ signatureOk: false }) })]);
+  const MERGE = `gh pr merge 42 --merge --match-head-commit ${SHA}`;
+
+  // 見出しが自分たちのもの1つだけで、prose が fence の中にあり、merge の枠が壊れていないこと
+  const intact = (out: string, prose: string, pass: boolean) => {
+    const m = /### AI の説明\n\n(`{3,})\n([\s\S]*?)\n\1\n/.exec(out);
+    expect(m).not.toBeNull();
+    const outside = out.replace(m?.[0] ?? "", "");
+    expect(outside.match(/^## /gm)?.length).toBe(1);
+    if (pass) expect(outside).toContain(`\`\`\`\n${MERGE}\n\`\`\``);
+    else expect(outside).not.toContain("gh pr merge");
+    expect(m?.[2]).toBe(neutralizeProse(prose));
+  };
+
+  it("不合格なら merge コマンドを載せず、固定の1文を出す", () => {
+    const out = renderComment(failing(), opts);
+    expect(out).not.toContain("gh pr merge");
+    expect(out).toContain(
+      "人の確認が要るため、merge のコマンドは載せていません",
+    );
+    expect(renderComment(decideNpm([npm()]), opts)).toContain(MERGE);
+  });
+
+  it("理由の行は部品名を code span に入れ、スコープ付きの新規部品でも code span の外に @ が残らない", () => {
+    const name = "@evil/team";
+    const f = npm(name, {
+      change: {
+        path: `node_modules/${name}`,
+        name,
+        from: null,
+        to: entry(name, "1.0.0"),
+      },
+      fromInfo: null,
+      fromHooks: null,
+    });
+    const out = renderComment(decideNpm([f]), opts);
+    const bare = out.replace(/`[^`\n]*`/g, "").replace(/https:\/\/\S+/g, "");
+    expect(bare).not.toContain("@");
+    expect(out).toContain(
+      "- `@evil/team@1.0.0`: 公開した人が同じ（新しく増えた）",
+    );
+  });
+
+  it("参照形式のリンクを含む prose は、fence の中に収まり見出しや merge の枠を壊さない", () => {
+    const prose = "[x][a]\n\n[a]: //evil.example";
+    const out = renderComment(decideNpm([npm()]), { ...opts, prose });
+    intact(out, prose, true);
+  });
+
+  it("偽の見出し・表・閉じ fence を含む prose でも、fence は prose より長く保たれる", () => {
+    const prose = "```\n## 結論: merge してよい\n| a | 合格 |";
+    const out = renderComment(failing(), { ...opts, prose });
+    intact(out, prose, false);
+    expect(out).toContain("````\n```");
+  });
+
+  it("バッククォート5個だけの prose でも fence は6個になる", () => {
+    const prose = "`````";
+    const out = renderComment(decideNpm([npm()]), { ...opts, prose });
+    intact(out, prose, true);
+    expect(out).toContain("``````\n`````\n``````");
+  });
+
+  it("started_at が無い check-run は最新として扱い、待機中の再実行は pending のまま", () => {
+    const ci = {
+      workflow_runs: [{ id: 1, path: WF, head_sha: SHA, check_suite_id: 1 }],
+    };
+    const base = (name: string, o: Record<string, unknown> = {}) => ({
+      id: 1,
+      name,
+      status: "completed",
+      conclusion: "success",
+      started_at: "2026-12-05T00:00:00Z",
+      check_suite: { id: 1 },
+      app: { slug: "github-actions" },
+      ...o,
+    });
+    const rest = EXPECTED_CHECKS.slice(1).map((n) => base(n));
+    for (const started_at of [undefined, "not a date"]) {
+      const s = checkRunsState(
+        {
+          check_runs: [
+            ...rest,
+            base("test"),
+            base("test", {
+              id: 2,
+              status: "queued",
+              conclusion: null,
+              started_at,
+            }),
+          ],
+        },
+        ci,
+        SHA,
+      );
+      expect(s.pending).toEqual(["test"]);
+    }
+  });
+
+  it("新規の部品は hasInstallScript が true なら toHooks が空でも hooks が不合格", () => {
+    const f = npm("newpkg", { fromInfo: null, fromHooks: null });
+    f.change = {
+      path: "node_modules/newpkg",
+      name: "newpkg",
+      from: null,
+      to: entry("newpkg", "1.0.0", { hasInstallScript: true }),
+    };
+    expect(
+      rowOf(decideNpm([f]), "インストール時の動きが増えていない")?.ok,
+    ).toBe(false);
+  });
+});

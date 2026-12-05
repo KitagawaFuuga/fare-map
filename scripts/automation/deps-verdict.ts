@@ -92,7 +92,8 @@ function isFailed(v: unknown): v is Failed {
 
 function timeOf(v: unknown): number {
   const t = typeof v === "string" ? Date.parse(v) : NaN;
-  return Number.isNaN(t) ? 0 : t;
+  // 読めない・無い開始時刻は、待機中の再実行とみなして最新扱いにする
+  return Number.isNaN(t) ? Infinity : t;
 }
 
 type CheckRun = {
@@ -245,7 +246,10 @@ function npmRows(f: NpmFacts, now: Date): Row[] {
   // インストール時の動き
   if (isFailed(f.toHooks)) rows.push(failedRow(CHECK_HOOKS));
   else if (isNew) {
-    const any = f.toHooks.scripts.length > 0 || f.toHooks.bindingGyp;
+    const any =
+      f.toHooks.scripts.length > 0 ||
+      f.toHooks.bindingGyp ||
+      change.to.hasInstallScript;
     rows.push(row(CHECK_HOOKS, !any, any ? "新しい部品に動きがある" : "無い"));
   } else if (f.fromHooks === null || isFailed(f.fromHooks)) {
     rows.push(failedRow(CHECK_HOOKS));
@@ -321,6 +325,10 @@ function packageLine(f: NpmFacts): PackageLine {
   };
 }
 
+function rowReason(r: Row, subject: string): string {
+  return `${subject}: ${r.check}（${r.detail}）`;
+}
+
 export function decide(input: {
   sha: string;
   npm: NpmFacts[];
@@ -338,7 +346,7 @@ export function decide(input: {
     reasons.push("変わった部品が見つからない");
   }
   for (const r of rows) {
-    if (!r.ok) reasons.push(`${r.subject}: ${r.check}（${r.detail}）`);
+    if (!r.ok) reasons.push(rowReason(r, r.subject));
   }
   if (
     rows.some(
@@ -472,11 +480,27 @@ export function renderComment(
     "",
   );
   if (!v.pass) {
-    for (const r of v.reasons) out.push(`- ${r}`);
+    // 部品名の行は行の構造から作り直し、名前は code span に入れる
+    const rowByReason = new Map(
+      v.rows.filter((r) => !r.ok).map((r) => [rowReason(r, r.subject), r]),
+    );
+    for (const reason of v.reasons) {
+      const r = rowByReason.get(reason);
+      out.push(
+        `- ${r ? rowReason(r, subjectCell(r.subject)) : neutralizeProse(reason)}`,
+      );
+    }
     out.push("");
   }
   if (opts.prose !== null && opts.prose !== "") {
-    out.push("### AI の説明", "", neutralizeProse(opts.prose), "");
+    // 参照形式のリンクや見出しを防ぐため、中身は fence の中に閉じ込める
+    const prose = neutralizeProse(opts.prose);
+    const longest = Math.max(
+      0,
+      ...(prose.match(/`+/g) ?? []).map((m) => m.length),
+    );
+    const fence = "`".repeat(Math.max(3, longest + 1));
+    out.push("### AI の説明", "", fence, prose, fence, "");
   }
 
   out.push("### 部品", "");
@@ -563,7 +587,13 @@ export function renderComment(
     out.push(`画面写真の実行: ${opts.screensUrl}`, "");
   }
 
-  if (Number.isSafeInteger(opts.pr) && opts.pr > 0 && SHA_RE.test(v.sha)) {
+  if (!v.pass) {
+    out.push("人の確認が要るため、merge のコマンドは載せていません。", "");
+  } else if (
+    Number.isSafeInteger(opts.pr) &&
+    opts.pr > 0 &&
+    SHA_RE.test(v.sha)
+  ) {
     out.push(
       "```",
       `gh pr merge ${opts.pr} --merge --match-head-commit ${v.sha}`,

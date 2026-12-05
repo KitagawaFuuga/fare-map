@@ -136,12 +136,44 @@ describe("changedActions", () => {
     ]);
   });
 
-  it("problems は長い生の文字列をそのまま出さない", () => {
+  it("problems に埋め込む値は 80 文字までに切る", () => {
     const long = "x".repeat(300);
     const head = { [WF]: wf(`      - uses: o/r@${long}`) };
     const r = changedActions({}, head);
     expect(r.problems).toHaveLength(1);
-    expect((r.problems[0] ?? "").length).toBeLessThan(250);
+    const embedded = /: (".*")$/.exec(r.problems[0] ?? "")?.[1] ?? "";
+    expect(embedded.length).toBeGreaterThan(0);
+    expect(embedded.length).toBeLessThanOrEqual(82);
+  });
+
+  it("tripwire の problems も値を 80 文字までに切る", () => {
+    const long = "x".repeat(300);
+    const head = { [WF]: wf(`      - { uses: o/r@${long} }`) };
+    const r = changedActions({}, head);
+    expect(r.problems).toHaveLength(1);
+    const embedded = /: (".*")$/.exec(r.problems[0] ?? "")?.[1] ?? "";
+    expect(embedded.length).toBeGreaterThan(0);
+    expect(embedded.length).toBeLessThanOrEqual(82);
+  });
+
+  describe("ブロック形式以外の uses は人に回す", () => {
+    const forms = [
+      `      - { name: a, uses: o/r@${B} }`,
+      `    steps: [{ uses: o/r@${B} }]`,
+      `      "uses": o/r@${B}`,
+      `      'uses': o/r@${B}`,
+    ];
+    it.each(forms)("head にあれば problems に積む: %s", (line) => {
+      const r = changedActions({}, { [WF]: wf(line) });
+      expect(r.changes).toEqual([]);
+      expect(r.problems).toHaveLength(1);
+    });
+    it.each(forms)("base にあっても problems に積まない: %s", (line) => {
+      expect(changedActions({ [WF]: wf(line) }, {})).toEqual({
+        changes: [],
+        problems: [],
+      });
+    });
   });
 });
 

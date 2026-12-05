@@ -156,6 +156,18 @@ describe("changedActions", () => {
     expect(embedded.length).toBeLessThanOrEqual(82);
   });
 
+  it("全行コメントの uses: は head にあっても problems に積まない", () => {
+    const head = {
+      [WF]: wf("# 部品（uses:）は SHA で固定する", "      # - uses: o/r@v1"),
+    };
+    expect(changedActions({}, head)).toEqual({ changes: [], problems: [] });
+  });
+
+  it("末尾コメントつきのフロー形式 uses は problems に積む", () => {
+    const head = { [WF]: wf(`      - { uses: o/r@${B} } # c`) };
+    expect(changedActions({}, head).problems).toHaveLength(1);
+  });
+
   describe("ブロック形式以外の uses は人に回す", () => {
     const forms = [
       `      - { name: a, uses: o/r@${B} }`,

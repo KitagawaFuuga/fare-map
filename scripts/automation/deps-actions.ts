@@ -51,7 +51,8 @@ function scan(files: Record<string, string>): Parsed {
     for (const [i, line] of text.split(/\r?\n/).entries()) {
       const m = USES_LINE_RE.exec(line);
       if (!m) {
-        if (USES_TRIPWIRE_RE.test(line))
+        // 全行コメントはキーを持てないので見張らない
+        if (!line.trimStart().startsWith("#") && USES_TRIPWIRE_RE.test(line))
           problems.push(
             `${path.slice(0, 80)}:${i + 1}: 読めない形の uses: ${show(line.trim())}`,
           );

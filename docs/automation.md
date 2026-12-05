@@ -48,7 +48,7 @@
 |---|---|
 | `priority:high` / `medium` / `low` | 優先度。自動修正はこの順に選ぶ |
 | `auto:next` | 所有者の指定。次の自動修正で最優先に直す。人に回した Issue をもう一度任せるときにも付ける |
-| `needs-human` | 自動では進めない。理由は PR か Issue のコメントにある |
+| `needs-human` | 自動では進めない。理由は PR か Issue のコメントにある。巡回の所見の「変えるファイル」に仕組みのファイル（`check-diff.ts` の保護対象）があれば、起票のときに付ける |
 | `auto:failed` | 自動修正が1回失敗した。2回続くと `needs-human` |
 | `ready-to-merge` | レビューと必須チェックが通った。merge は人が押す |
 | `source:ai` / `source:human` | 誰が起票したか |

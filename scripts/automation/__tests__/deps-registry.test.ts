@@ -211,6 +211,17 @@ describe("fetchPackument", () => {
     expect(url).toBe("https://registry.npmjs.org/@a%2fb");
   });
 
+  it("リダイレクトは追わず、時間の上限を付けて取る", async () => {
+    let init: RequestInit | undefined;
+    const f = (async (_u: string | URL | Request, i?: RequestInit) => {
+      init = i;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    await fetchPackument("foo", f);
+    expect(init?.redirect).toBe("error");
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
   it("scope 無しの名前はそのまま付ける", async () => {
     let url = "";
     const f = (async (u: string | URL | Request) => {
@@ -256,12 +267,14 @@ function packument(
 ) {
   return {
     time: over.time ?? { "1.0.0": "2024-06-01T00:00:00.000Z" },
-    repository:
-      over.repo === undefined
-        ? { url: "git+https://github.com/o/r.git" }
-        : over.repo,
+    // 最新版の repository。判定する版のものではないので使わない
+    repository: { url: "git+https://github.com/latest/other.git" },
     versions: {
       "1.0.0": {
+        repository:
+          over.repo === undefined
+            ? { url: "git+https://github.com/o/r.git" }
+            : over.repo,
         _npmUser:
           over.user === undefined
             ? { name: "GitHub Actions", trustedPublisher: { id: "github" } }
@@ -348,6 +361,14 @@ describe("versionInfo", () => {
       const r = versionInfo(packument({ repo }), "foo", "1.0.0", INTEG, []);
       expect(r).toMatchObject({ repository: null });
     }
+  });
+
+  it("トップレベル（最新版）の repository は使わず、判定する版の repository を読む", () => {
+    const p = packument();
+    delete (p.versions["1.0.0"] as { repository?: unknown }).repository;
+    expect(versionInfo(p, "foo", "1.0.0", INTEG, [])).toMatchObject({
+      repository: null,
+    });
   });
 
   it("ssh・git 形式の github.com URL も正規化する", () => {

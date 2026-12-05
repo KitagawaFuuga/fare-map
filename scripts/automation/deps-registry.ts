@@ -34,7 +34,10 @@ async function getJson(
   fetchFn: typeof fetch,
 ): Promise<unknown | { error: string }> {
   try {
-    const res = await fetchFn(url);
+    const res = await fetchFn(url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000),
+    });
     if (!res.ok) return { error: `${url} が ${res.status} を返した` };
     return await res.json();
   } catch (e) {
@@ -143,7 +146,8 @@ export function versionInfo(
       publishedAt,
     ),
     hasProvenance: isRecord(dist.attestations),
-    repository: normalizeRepo(packument.repository),
+    // トップレベルは最新版のもの。判定する版が名乗るリポジトリを使う
+    repository: normalizeRepo(entry.repository),
   };
 }
 

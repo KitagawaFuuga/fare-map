@@ -9,7 +9,27 @@
 |---|---|---|
 | 土曜 22:00（JST） | `auto-patrol.yml` | 観点を1つ選び（7つを週ごとに順番）、根拠と出典のある問題を最大3件 Issue にする |
 | 毎日 03:30（JST） | `auto-fix.yml` | Issue を1件選んで直し、draft の PR を出し、別の AI がレビューする。重要な指摘が無く必須チェックが通れば `ready-to-merge` |
+| 毎日 05:00（JST） | `deps-check.yml` | Dependabot の PR を確かめ、資料（コメント1件）を付ける。通れば `ready-to-merge`、引っかかれば `needs-human`。1晩に最大5件、古い順（残りは「見送り」に載る） |
+| PR の先頭が変わったとき | `deps-unlabel.yml` | Dependabot の PR に push があったら `ready-to-merge` を外す（PR の木は checkout せず、ラベルを外すだけ） |
 | 毎月1日 | `dora.yml` | AI の PR の merge 率を、種類ごとに集計する |
+
+### Dependabot の PR の確認
+
+変数 `AUTOMATION_DEPS_ENABLED` が `true` のときだけ動く（既定は止めてある。下の「止め方」）。設計は `docs/superpowers/specs/2026-12-05-dependabot-check-design.md`、決定は [0013](decisions/0013-dependabot-check.md)。
+
+- 確認は PR ごとに、シークレットの無い場所で行う。夜のジョブは npm を動かさず、PR の木も checkout しない（lockfile とワークフローは `git show` で読むだけ）
+- 合否は固定のスクリプトが決める。AI が書くのは資料の2〜3文だけで、無害化してコードブロックに入れ、別の AI が読み直す
+- merge は `--match-head-commit` で、判定した先頭にだけ効かせる
+- 画面の写真（`auto-screens.yml`）は Dependabot の PR でも撮る。このワークフローはシークレットも書き込み権限も使わない（`npm ci`・Playwright・`upload-artifact` だけ）ので、Dependabot の `pull_request` の読み取りだけのトークンで足りる
+
+残るリスク:
+
+- `contents: write` のトークンを持つ者が、contents API で Dependabot に見えるコミット（author が `dependabot[bot]`、committer が `web-flow`、verified）を作れる。この設計の想定の外
+- 同梱（`inBundle`）の lockfile の項目には resolved と integrity が無いので、それを含むまとめた PR は必ず人に回る。過去の #25 では 53 件中 9 件（17%）が人に回り、多くはこれが理由
+- Actions の確認は、部品の中で使う別の部品と Docker イメージは見ない
+- Actions のコミットの古さは、コミット自身が名乗る日付で測る
+- push の後、`deps-unlabel.yml` が動くまでは、古い先頭に `ready-to-merge` が残りうる。`--match-head-commit` があるので、別の先頭を merge することはない
+- 1晩に確かめるのは最大5件（古い順）。残りは見送りとして資料に載る
 
 ## 誰が何を書き込むか
 

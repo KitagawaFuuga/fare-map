@@ -6,14 +6,29 @@ import {
   installHooksFromTarball,
 } from "@/scripts/automation/deps-tarball";
 
-type Entry = { name: string; body?: string; type?: string };
+type Entry = {
+  name: string;
+  body?: string;
+  type?: string;
+  badSum?: boolean;
+};
 
-function header(name: string, size: number, type: string): Buffer {
+function header(
+  name: string,
+  size: number,
+  type: string,
+  badSum = false,
+): Buffer {
   const h = Buffer.alloc(512);
   h.write(name, 0, 100, "utf8");
   h.write("0000644\0", 100);
   h.write(size.toString(8).padStart(11, "0") + "\0", 124);
   h.write(type, 156);
+  h.fill(0x20, 148, 156);
+  let sum = 0;
+  for (const b of h) sum += b;
+  if (badSum) sum += 1;
+  h.write(sum.toString(8).padStart(6, "0") + "\0 ", 148);
   return h;
 }
 
@@ -26,7 +41,10 @@ function tar(entries: Entry[]): Buffer {
   const parts: Buffer[] = [];
   for (const e of entries) {
     const body = Buffer.from(e.body ?? "", "utf8");
-    parts.push(header(e.name, body.length, e.type ?? "0"), block(e.body ?? ""));
+    parts.push(
+      header(e.name, body.length, e.type ?? "0", e.badSum),
+      block(e.body ?? ""),
+    );
   }
   parts.push(Buffer.alloc(1024));
   return Buffer.concat(parts);
@@ -178,16 +196,13 @@ describe("installHooksFromTarball", () => {
     });
   });
 
-  it("pax の g（全体）の path は後続の見出しに引き継がれない", () => {
+  it("pax の g（全体）の見出しは中身が無害でも error", () => {
     const rec = paxRecord("comment", "hello");
     const { tgz, integrity } = pack([
       { name: "pax_global_header", body: rec, type: "g" },
-      { name: "package/package.json", body: pj({ scripts: { prepare: "x" } }) },
+      { name: "package/package.json", body: pj({}) },
     ]);
-    expect(installHooksFromTarball(tgz, integrity)).toEqual({
-      scripts: ["prepare"],
-      bindingGyp: false,
-    });
+    expect(installHooksFromTarball(tgz, integrity)).toHaveProperty("error");
   });
 
   it("GNU の長い名前（L）でも読める", () => {
@@ -239,6 +254,140 @@ describe("installHooksFromTarball", () => {
     expect(installHooksFromTarball(junk, integrityOf(junk))).toHaveProperty(
       "error",
     );
+  });
+});
+
+describe("installHooksFromTarball の見慣れない形は error", () => {
+  const okPkg: Entry = { name: "package/package.json", body: pj({}) };
+  const expectError = (entries: Entry[]) => {
+    const { tgz, integrity } = pack(entries);
+    expect(installHooksFromTarball(tgz, integrity)).toHaveProperty("error");
+  };
+  const paxPath = (p: string): Entry => ({
+    name: "PaxHeader/x",
+    body: paxRecord("path", p),
+    type: "x",
+  });
+
+  it("空の区間・. ・.. を含む名前は error（見出し・pax・L のどれでも）", () => {
+    for (const bad of [
+      "package//x.json",
+      "package/./package.json",
+      "package/a/../package.json",
+    ]) {
+      expectError([okPkg, { name: bad, body: "1" }]);
+      expectError([okPkg, paxPath(bad), { name: "package/z", body: "1" }]);
+      expectError([
+        okPkg,
+        { name: "L", body: bad + "\0", type: "L" },
+        { name: "package/z", body: "1" },
+      ]);
+    }
+  });
+
+  it("先頭の / や backslash を含む名前は error", () => {
+    expectError([okPkg, { name: "/package/x", body: "1" }]);
+    expectError([okPkg, { name: "package\\x", body: "1" }]);
+    expectError([okPkg, paxPath("package/a\\b"), { name: "z", body: "1" }]);
+  });
+
+  it("pax の path や長い名前の中の NUL は error", () => {
+    expectError([okPkg, paxPath("package/a\0b"), { name: "z", body: "1" }]);
+    expectError([
+      okPkg,
+      { name: "L", body: "package/a\0b\0", type: "L" },
+      { name: "z", body: "1" },
+    ]);
+  });
+
+  it("ファイルの名前の末尾の / は error", () => {
+    expectError([okPkg, { name: "package/dir/", body: "1" }]);
+  });
+
+  it("許していない typeflag は error", () => {
+    for (const t of ["1", "2", "3", "4", "6", "7", "K", "g"]) {
+      expectError([okPkg, { name: "package/x", body: "", type: t }]);
+    }
+  });
+
+  it("最初の 0 ブロックの後に 0 でないバイトがあれば error", () => {
+    const t = Buffer.concat([
+      tar([okPkg]),
+      Buffer.alloc(512),
+      Buffer.from("x"),
+    ]);
+    const tgz = gzipSync(t);
+    expect(installHooksFromTarball(tgz, integrityOf(tgz))).toHaveProperty(
+      "error",
+    );
+  });
+
+  it("0 ブロックの後に隠した package.json があれば error", () => {
+    const hidden = tar([
+      { name: "package/package.json", body: pj({ scripts: { install: "x" } }) },
+    ]);
+    const tgz = gzipSync(Buffer.concat([tar([okPkg]), hidden]));
+    expect(installHooksFromTarball(tgz, integrityOf(tgz))).toHaveProperty(
+      "error",
+    );
+  });
+
+  it("許していない pax のキー（size・linkpath）は error", () => {
+    for (const k of ["size", "linkpath", "SCHILY.x"]) {
+      expectError([
+        { name: "PaxHeader/x", body: paxRecord(k, "1"), type: "x" },
+        okPkg,
+      ]);
+    }
+  });
+
+  it("許している pax のキーは通る", () => {
+    const body = ["mtime", "uid", "gid", "uname", "gname", "charset", "comment"]
+      .map((k) => paxRecord(k, "1"))
+      .join("");
+    const { tgz, integrity } = pack([
+      { name: "PaxHeader/x", body, type: "x" },
+      okPkg,
+    ]);
+    expect(installHooksFromTarball(tgz, integrity)).toEqual({
+      scripts: [],
+      bindingGyp: false,
+    });
+  });
+
+  it("壊れた pax の記録（長さが違う・= が無い）は error", () => {
+    expectError([
+      { name: "PaxHeader/x", body: "99 path=x\n", type: "x" },
+      okPkg,
+    ]);
+    expectError([{ name: "PaxHeader/x", body: "8 nokey\n", type: "x" }, okPkg]);
+  });
+
+  it("見出しの checksum が合わなければ error", () => {
+    expectError([{ ...okPkg, badSum: true }]);
+  });
+
+  it("根の package.json や binding.gyp と同じ名前の階層は error", () => {
+    expectError([okPkg, { name: "package/binding.gyp", type: "5" }]);
+    expectError([{ name: "package/package.json", type: "5" }, okPkg]);
+  });
+
+  it("大文字小文字だけ違う package.json や binding.gyp は error", () => {
+    expectError([okPkg, { name: "package/Package.json", body: "{}" }]);
+    expectError([okPkg, { name: "package/BINDING.GYP", body: "{}" }]);
+  });
+
+  it("L や pax で名付けた package.json と、見出しの package.json の重複は error", () => {
+    expectError([
+      okPkg,
+      { name: "L", body: "package/package.json\0", type: "L" },
+      { name: "package/z", body: pj({}) },
+    ]);
+    expectError([
+      okPkg,
+      paxPath("package/package.json"),
+      { name: "package/z", body: pj({}) },
+    ]);
   });
 });
 

@@ -43,6 +43,20 @@ function parseSize(buf: Buffer, off: number): number | null {
 }
 
 // pax の本体は「<長さ> <key>=<value>\n」の並び。長さは行全体のバイト数。
+// 知らないキー（size・linkpath など、展開結果を変えうるもの）は error にする。
+const PAX_KEYS = new Set([
+  "path",
+  "mtime",
+  "atime",
+  "ctime",
+  "uname",
+  "gname",
+  "uid",
+  "gid",
+  "charset",
+  "comment",
+]);
+
 function parsePax(body: Buffer): Map<string, string> | null {
   const out = new Map<string, string>();
   let pos = 0;
@@ -57,22 +71,48 @@ function parsePax(body: Buffer): Map<string, string> | null {
     const rec = body.subarray(sp + 1, pos + len - 1).toString("utf8");
     const eq = rec.indexOf("=");
     if (eq === -1) return null;
-    out.set(rec.slice(0, eq), rec.slice(eq + 1));
+    const key = rec.slice(0, eq);
+    if (!PAX_KEYS.has(key)) return null;
+    out.set(key, rec.slice(eq + 1));
     pos += len;
   }
   return out;
 }
 
-type TarFile = { name: string; body: Buffer };
+// 正規の名前だけ通す。展開側（node-tar）が違う場所に解釈しうる形は全部 false。
+function canonicalName(name: string, isDir: boolean): boolean {
+  if (name === "" || name.includes("\0") || name.includes("\\")) return false;
+  if (name.startsWith("/")) return false;
+  const parts = (isDir ? name.replace(/\/$/, "") : name).split("/");
+  return parts.every((p) => p !== "" && p !== "." && p !== "..");
+}
+
+function checksumOk(h: Buffer): boolean {
+  const raw = cstring(h, 148, 8).trim();
+  if (!/^[0-7]+$/.test(raw)) return false;
+  let sum = 0;
+  for (let i = 0; i < BLOCK; i++)
+    sum += i >= 148 && i < 156 ? 0x20 : (h[i] ?? 0);
+  return sum === parseInt(raw, 8);
+}
+
+type TarFile = { name: string; body: Buffer; isDir: boolean };
 
 function readTar(tar: Buffer): TarFile[] | { error: string } {
   const files: TarFile[] = [];
   let off = 0;
   let paxPath: string | null = null;
   let longName: string | null = null;
-  while (off + BLOCK <= tar.length) {
+  while (off < tar.length) {
+    if (off + BLOCK > tar.length) return { error: "tar の末尾が中途半端" };
     const h = tar.subarray(off, off + BLOCK);
-    if (h.every((b) => b === 0)) break; // 終端（0 のブロック）
+    if (h.every((b) => b === 0)) {
+      // 終端の後ろに何かあれば、npm だけが読む部分を隠せるので許さない
+      if (tar.subarray(off).some((b) => b !== 0))
+        return { error: "tar の終端の後ろに 0 でないバイトがある" };
+      break;
+    }
+    if (!checksumOk(h)) return { error: "tar の見出しの checksum が合わない" };
     const size = parseSize(tar, off);
     if (size === null) return { error: "tar の見出しのサイズが読めない" };
     const dataStart = off + BLOCK;
@@ -82,19 +122,19 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
     off = dataStart + Math.ceil(size / BLOCK) * BLOCK;
 
     const type = String.fromCharCode(h[156] ?? 0);
-    if (type === "x" || type === "g") {
+    if (!["0", "\0", "5", "x", "L"].includes(type))
+      return {
+        error: `tar の typeflag を許していない: ${JSON.stringify(type)}`,
+      };
+    if (type === "x") {
       const rec = parsePax(body);
       if (rec === null) return { error: "pax の見出しが読めない" };
-      if (type === "g") {
-        // 全体に効く path は、後ろ全部の名前を書き換えるので受けない
-        if (rec.has("path")) return { error: "pax の g に path がある" };
-      } else {
-        paxPath = rec.get("path") ?? null;
-      }
+      paxPath = rec.get("path") ?? null;
       continue;
     }
     if (type === "L") {
-      longName = cstring(body, 0, body.length);
+      // 末尾の NUL 1つは普通。途中の NUL は canonicalName が落とす
+      longName = body.toString("utf8").replace(/\0$/, "");
       continue;
     }
     let name = cstring(h, 0, 100);
@@ -105,10 +145,16 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
     else if (longName !== null) name = longName;
     paxPath = null;
     longName = null;
-    // 通常のファイルと、階層の見出し以外は中身を見ない
-    if (type === "0" || type === "\0") files.push({ name, body });
-    else if (type === "5")
-      files.push({ name: name.replace(/\/+$/, ""), body: Buffer.alloc(0) });
+    const isDir = type === "5";
+    if (!canonicalName(name, isDir))
+      return {
+        error: `tarball の名前が不正: ${JSON.stringify(name.slice(0, 80))}`,
+      };
+    files.push({
+      name: isDir ? name.replace(/\/$/, "") : name,
+      body: isDir ? Buffer.alloc(0) : body,
+      isDir,
+    });
   }
   return files;
 }
@@ -135,22 +181,23 @@ export function installHooksFromTarball(
   let bindingGyp = false;
   for (const f of files) {
     const parts = f.name.split("/");
-    if (
-      f.name.startsWith("/") ||
-      parts.includes("..") ||
-      root === "" ||
-      parts[0] !== root
-    )
+    if (parts[0] !== root)
       return {
         error: `tarball の名前が不正: ${JSON.stringify(f.name.slice(0, 80))}`,
       };
     // 1つ目の階層の直下（階層/名前）だけを見る
     if (parts.length !== 2) continue;
-    if (parts[1] === "package.json") {
-      pkgCount++;
-      pkgJson = f.body;
-    } else if (parts[1] === "binding.gyp") {
-      bindingGyp = true;
+    const base = (parts[1] ?? "").toLowerCase();
+    if (base === "package.json" || base === "binding.gyp") {
+      // 大文字小文字違いや階層の見出しは、npm 側の解釈とずれうるので許さない
+      if (f.isDir || parts[1] !== base)
+        return {
+          error: `根の ${base} が紛らわしい形: ${JSON.stringify(f.name)}`,
+        };
+      if (base === "package.json") {
+        pkgCount++;
+        pkgJson = f.body;
+      } else bindingGyp = true;
     }
   }
   if (pkgCount !== 1 || pkgJson === null)

@@ -1,6 +1,8 @@
+import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
   capPrs,
@@ -547,6 +549,163 @@ describe("evaluate", () => {
       "e2e-webkit",
       "lighthouse",
     ]);
+  });
+});
+
+describe("evaluate の配線（取得が全部成功する場合）", () => {
+  // 最小の tar.gz を組む（ustar のヘッダと package/package.json だけ）
+  const tgzOf = (pkg: unknown): Buffer => {
+    const body = Buffer.from(JSON.stringify(pkg), "utf8");
+    const h = Buffer.alloc(512);
+    h.write("package/package.json", 0, 100, "utf8");
+    h.write("0000644\0", 100);
+    h.write(body.length.toString(8).padStart(11, "0") + "\0", 124);
+    h.write("0", 156);
+    h.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const b of h) sum += b;
+    h.write(sum.toString(8).padStart(6, "0"), 148);
+    h[154] = 0;
+    h[155] = 0x20;
+    const pad = Buffer.alloc((512 - (body.length % 512)) % 512);
+    return gzipSync(Buffer.concat([h, body, pad, Buffer.alloc(1024)]));
+  };
+  const integrityOf = (b: Buffer) =>
+    "sha512-" + createHash("sha512").update(b).digest("base64");
+
+  const { publicKey, privateKey } = generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+  });
+  const KEY = {
+    keyid: "SHA256:test",
+    key: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+    expires: null,
+  };
+  const sign = (msg: string) =>
+    createSign("sha256").update(msg).sign(privateKey).toString("base64");
+
+  type Ver = { version: string; ageDays: number; scripts: object };
+  const world = (from: Ver, to: Ver) => {
+    const tgz: Record<string, Buffer> = {};
+    const versions: Record<string, unknown> = {};
+    const time: Record<string, string> = {};
+    const lockEntry = (v: Ver) => {
+      const url = `https://registry.npmjs.org/foo/-/foo-${v.version}.tgz`;
+      const buf = tgzOf({
+        name: "foo",
+        version: v.version,
+        scripts: v.scripts,
+      });
+      const integrity = integrityOf(buf);
+      tgz[url] = buf;
+      time[v.version] = new Date(NOW.getTime() - v.ageDays * DAY).toISOString();
+      versions[v.version] = {
+        _npmUser: { name: "alice" },
+        repository: { url: "git+https://github.com/o/foo.git" },
+        dist: {
+          integrity,
+          signatures: [
+            {
+              keyid: KEY.keyid,
+              sig: sign(`foo@${v.version}:${integrity}`),
+            },
+          ],
+        },
+      };
+      return { version: v.version, resolved: url, integrity, dev: true };
+    };
+    const lock = (e: unknown) => ({
+      lockfileVersion: 3,
+      packages: { "": { name: "fare-map" }, "node_modules/foo": e },
+    });
+    const baseLock = lock(lockEntry(from));
+    const headLock = lock(lockEntry(to));
+    const fetchFn = (async (url: string | URL | Request) => {
+      const u = String(url);
+      const json = (b: unknown) =>
+        new Response(JSON.stringify(b), { status: 200 });
+      if (u.endsWith("/-/npm/v1/keys")) return json({ keys: [KEY] });
+      if (u.endsWith("/advisories/bulk")) return json({});
+      if (u === "https://registry.npmjs.org/foo")
+        return json({ name: "foo", time, versions });
+      const t = tgz[u];
+      return t
+        ? new Response(new Uint8Array(t), { status: 200 })
+        : new Response("", { status: 404 });
+    }) as typeof fetch;
+    return { baseLock, headLock, fetchFn };
+  };
+
+  const CI_SUITE = 7;
+  const ciRuns = {
+    workflow_runs: [
+      {
+        path: ".github/workflows/ci.yml",
+        head_sha: SHA,
+        check_suite_id: CI_SUITE,
+      },
+    ],
+  };
+  const checkRuns = {
+    check_runs: ["test", "e2e", "e2e-webkit", "lighthouse"].map((name, i) => ({
+      id: i + 1,
+      name,
+      status: "completed",
+      conclusion: "success",
+      started_at: "2026-12-01T00:00:00Z",
+      app: { slug: "github-actions" },
+      check_suite: { id: CI_SUITE },
+    })),
+  };
+  const run = (from: Ver, to: Ver) => {
+    const w = world(from, to);
+    return evaluate(
+      {
+        sha: SHA,
+        baseLock: w.baseLock,
+        headLock: w.headLock,
+        baseWf: {},
+        headWf: {},
+        checkRuns,
+        ciRuns,
+      },
+      { fetchFn: w.fetchFn, gh: async () => ({}), now: NOW, pinned: [KEY] },
+    );
+  };
+  const rowOf = (v: DepsVerdict, check: string) =>
+    v.rows.find((r) => r.check === check);
+
+  it("前の版に無い postinstall が新しい版にあれば不合格で、公開日は新しい版のものを見る（前後を取り違えない）", async () => {
+    const v = await run(
+      { version: "1.0.0", ageDays: 100, scripts: {} },
+      { version: "1.0.1", ageDays: 3, scripts: { postinstall: "node x" } },
+    );
+    expect(rowOf(v, "インストール時の動きが増えていない")).toMatchObject({
+      ok: false,
+      detail: "増えた",
+    });
+    expect(rowOf(v, "公開から14日")).toMatchObject({
+      ok: false,
+      detail: "3日",
+    });
+    expect(rowOf(v, "registry の署名")?.ok).toBe(true);
+    expect(v.pass).toBe(false);
+  });
+
+  it("全部の確認と CI が通れば pass", async () => {
+    const v = await run(
+      { version: "1.0.0", ageDays: 100, scripts: {} },
+      { version: "1.0.1", ageDays: 20, scripts: {} },
+    );
+    expect(v.rows.filter((r) => !r.ok)).toEqual([]);
+    expect(v.checks).toEqual({ ok: true, failed: [], pending: [] });
+    expect(v.pass).toBe(true);
+    expect(v.packages[0]).toMatchObject({
+      name: "foo",
+      from: "1.0.0",
+      to: "1.0.1",
+      repository: "https://github.com/o/foo",
+    });
   });
 });
 

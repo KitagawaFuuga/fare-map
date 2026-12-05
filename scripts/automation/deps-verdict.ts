@@ -338,19 +338,19 @@ export function decide(input: {
   problems: string[];
   checks: ChecksState;
   now: Date;
-  registryKeysOk?: boolean;
+  registryKeysOk?: boolean | "unknown";
 }): DepsVerdict {
   const rows = [
     ...input.npm.flatMap((f) => npmRows(f, input.now)),
     ...input.actions.flatMap((f) => actionRows(f)),
   ];
-  // 鍵が差し替わったら署名の確認そのものを信用できないので、どの PR も通さない
-  if (input.registryKeysOk === false) {
+  // 鍵が差し替わった・確かめられないときは署名の確認そのものを信用できないので、どの PR も通さない
+  if (input.registryKeysOk === false || input.registryKeysOk === "unknown") {
     rows.push({
       subject: REGISTRY_SUBJECT,
       check: CHECK_REGISTRY_KEYS,
       ok: false,
-      detail: "変わった",
+      detail: input.registryKeysOk === false ? "変わった" : FETCH_FAILED,
     });
   }
   const reasons: string[] = [];

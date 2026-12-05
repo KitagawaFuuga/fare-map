@@ -119,10 +119,11 @@ export async function eligiblePrs(
     } catch {
       commits = null;
     }
-    // 取れない・空・1つでも Dependabot 以外のコミットがあれば、人に回す
+    // 取れない・空・1ページに収まらない・1つでも Dependabot 以外のコミットがあれば、人に回す
     const ok =
       Array.isArray(commits) &&
       commits.length > 0 &&
+      commits.length < MAX_COMMITS &&
       commits.every(byDependabot);
     if (ok) eligible.push({ number, sha: headRefOid });
     else humanPushed.push(number);
@@ -141,6 +142,26 @@ export function labelPlan(
     add: current.includes(want) ? [] : [want],
     remove: current.includes(drop) ? [drop] : [],
   };
+}
+
+// 1晩の上限。黙って落とさないよう、古い（番号の小さい）順に残し、残りは skipped で返す
+export function capPrs(
+  eligible: { number: number; sha: string }[],
+  max: number,
+): { eligible: { number: number; sha: string }[]; skipped: number[] } {
+  const sorted = [...eligible].sort((a, b) => a.number - b.number);
+  return {
+    eligible: sorted.slice(0, max),
+    skipped: sorted.slice(max).map((p) => p.number),
+  };
+}
+
+// 判定のファイルの中身からラベルを決める。読めない判定は通さない
+export function verdictLabelPlan(
+  current: string[],
+  verdictRaw: unknown,
+): { add: string[]; remove: string[] } {
+  return labelPlan(current, { pass: parseVerdict(verdictRaw)?.pass === true });
 }
 
 // ---- 判定のファイルを読む ----
@@ -508,7 +529,14 @@ export async function evaluate(
     });
   }
 
-  const keysOk = await safe(() => keysMatchPinned(fetchFn, pinned));
+  // keysMatchPinned は取得の失敗も false にするので、応答が届いたかを横で見て「取れなかった」と分ける
+  let keysFetched = false;
+  const watchedFetch = (async (...a: Parameters<typeof fetch>) => {
+    const res = await fetchFn(...a);
+    keysFetched = res.ok;
+    return res;
+  }) as typeof fetch;
+  const keysOk = await safe(() => keysMatchPinned(watchedFetch, pinned));
   return decide({
     sha: input.sha,
     npm,
@@ -516,15 +544,18 @@ export async function evaluate(
     problems: [...(input.problems ?? []), ...problems, ...acts.problems],
     checks: checkRunsState(input.checkRuns, input.ciRuns, input.sha),
     now: deps.now,
-    registryKeysOk: keysOk === true,
+    registryKeysOk: keysOk === true ? true : keysFetched ? false : "unknown",
   });
 }
 
 // ---- GitHub への読み取り ----
 
+export function isGhPath(path: string): boolean {
+  return GH_PATH_RE.test(path) && !DOT_SEGMENT_RE.test(path);
+}
+
 export function ghApi(path: string): unknown {
-  if (!GH_PATH_RE.test(path) || DOT_SEGMENT_RE.test(path))
-    return { error: "gh api のパスの形が不正" };
+  if (!isGhPath(path)) return { error: "gh api のパスの形が不正" };
   try {
     // shell を通さない。パスは上の形を確かめたものだけ
     const out = execFileSync("gh", ["api", path], {
@@ -680,14 +711,10 @@ async function runList(args: Args): Promise<boolean> {
   if (prs === undefined) return false;
   const { eligible, humanPushed } = await eligiblePrs(
     readJson(prs),
-    async (n) => {
-      const r = ghApi(
-        `repos/${REPO}/pulls/${n}/commits?per_page=${MAX_COMMITS}`,
-      );
-      return Array.isArray(r) && r.length < MAX_COMMITS ? r : null;
-    },
+    async (n) =>
+      ghApi(`repos/${REPO}/pulls/${n}/commits?per_page=${MAX_COMMITS}`),
   );
-  print({ eligible: eligible.slice(0, MAX_PRS), humanPushed });
+  print({ ...capPrs(eligible, MAX_PRS), humanPushed });
   return true;
 }
 
@@ -735,9 +762,7 @@ function runLabelPlan(args: Args): boolean {
   }
   const file = args.get("verdict");
   if (file === undefined) return false;
-  // 読めない判定は通さない
-  const v = parseVerdict(readJson(file));
-  print(labelPlan(labels, { pass: v?.pass === true }));
+  print(verdictLabelPlan(labels, readJson(file)));
   return true;
 }
 

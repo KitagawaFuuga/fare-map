@@ -56,7 +56,7 @@
 
 ## 止め方
 
-repository variable `AUTOMATION_PATROL_ENABLED` / `AUTOMATION_FIX_ENABLED` を `false` にするか消す（`true` のときだけ動く）。
+repository variable `AUTOMATION_PATROL_ENABLED` / `AUTOMATION_FIX_ENABLED` / `AUTOMATION_DEPS_ENABLED`（Dependabot の PR の夜の確認）を `false` にするか消す（`true` のときだけ動く）。
 Actions の画面でワークフローを無効にしても止まる。
 
 ## 利用者がやること（最初に1回）
@@ -73,7 +73,7 @@ Actions の画面でワークフローを無効にしても止まる。
    - Item closed → 完了、Pull request merged → 完了、Pull request linked to issue → PR レビュー中
    - 列は 未着手／PR レビュー中／完了。merge 待ちは `ready-to-merge` で絞った表示で見る
 6. ラベルを作る: `node scripts/automation/setup-labels.ts`
-7. 変数 `AUTOMATION_PATROL_ENABLED=true`・`AUTOMATION_FIX_ENABLED=true` で動き出す。
+7. 変数 `AUTOMATION_PATROL_ENABLED=true`・`AUTOMATION_FIX_ENABLED=true`・`AUTOMATION_DEPS_ENABLED=true` で動き出す。
    最初は Actions の画面から手動で1回ずつ流して、起票・PR・レビュー・ラベルを確かめる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。

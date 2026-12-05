@@ -31,6 +31,8 @@ env:
 
 jobs:
   list:
+    # 既定は止めておく。利用者が準備を済ませて true にしたときだけ動く（check は needs で一緒に止まる）
+    if: vars.AUTOMATION_DEPS_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -40,6 +42,10 @@ jobs:
       matrix: ${{ steps.list.outputs.matrix }}
       count: ${{ steps.list.outputs.count }}
     steps:
+      # App の slug が空だと、bot の書いたコメントを見分けられない
+      - name: Check settings
+        run: |
+          [ "$BOT" != "[bot]" ] || { echo "変数 AUTOMATION_APP_SLUG が空"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -47,29 +53,31 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - id: list
+      - id: prs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh pr list --repo "$GH_REPO" --app dependabot --state open --limit 100 \
             --json number,headRefOid,isCrossRepository,author,labels > "$RUNNER_TEMP/prs.json"
-          node --no-warnings scripts/automation/deps-check.ts list --prs "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/list.json"
-          # 今夜判定し直して通ったものにだけ付け直すので、まず全部から外す
+          # 今夜判定し直して通ったものにだけ付け直すので、まず全部から外す（下の list の成否によらない）
           jq -r '.[] | select(any(.labels[]; .name == "ready-to-merge")) | .number' "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/ready.txt"
+      - id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --no-warnings scripts/automation/deps-check.ts list --prs "$RUNNER_TEMP/prs.json" > "$RUNNER_TEMP/list.json"
           jq -r '.humanPushed[]' "$RUNNER_TEMP/list.json" > "$RUNNER_TEMP/human.txt"
           echo "matrix=$(jq -c '[.eligible[] | {pr: .number, sha: .sha}]' "$RUNNER_TEMP/list.json")" >> "$GITHUB_OUTPUT"
           echo "count=$(jq '.eligible | length' "$RUNNER_TEMP/list.json")" >> "$GITHUB_OUTPUT"
-          if [ -s "$RUNNER_TEMP/ready.txt" ] || [ -s "$RUNNER_TEMP/human.txt" ]; then
-            echo "writes=1" >> "$GITHUB_OUTPUT"
-          fi
           {
             echo "### Dependabot の PR"
             echo "- 確かめる: $(jq -c '[.eligible[].number]' "$RUNNER_TEMP/list.json")"
+            echo "- 今夜は上限で見送る（古い順に確かめる）: $(jq -c '.skipped' "$RUNNER_TEMP/list.json")"
             echo "- 人に回す（Dependabot だけのコミットと確かめられない）: $(jq -c '.humanPushed' "$RUNNER_TEMP/list.json")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - id: app
-        if: steps.list.outputs.writes == '1'
+        if: ${{ !cancelled() && steps.prs.outcome == 'success' }}
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
@@ -77,28 +85,35 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
 
-      - name: Reset labels and hand over
-        if: steps.list.outputs.writes == '1'
+      - name: Reset ready-to-merge
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           while read -r n; do
             [[ "$n" =~ ^[0-9]+$ ]] || { echo "PR 番号の形が不正"; exit 1; }
-            gh api -X DELETE "repos/$GH_REPO/issues/$n/labels/ready-to-merge" > /dev/null || true
+            gh api -X DELETE "repos/$GH_REPO/issues/$n/labels/ready-to-merge" > /dev/null \
+              || echo "::warning::PR #$n の ready-to-merge を外せなかった"
           done < "$RUNNER_TEMP/ready.txt"
+
+      - name: Hand over to humans
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.list.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
           printf '%s\n\n%s\n' "$MARKER" \
             "この PR のコミットが Dependabot だけのものだと確かめられなかったので、自動の確認はしていません。人が確認してください。" \
             > "$RUNNER_TEMP/human.md"
-          while read -r n; do
-            [[ "$n" =~ ^[0-9]+$ ]] || { echo "PR 番号の形が不正"; exit 1; }
+          handover() {
+            local n=$1 l id plan
             gh api "repos/$GH_REPO/issues/$n/labels" --jq '[.[].name]' > "$RUNNER_TEMP/current.json"
             plan=$(node --no-warnings scripts/automation/deps-check.ts label-plan --current "$RUNNER_TEMP/current.json" --human-pushed yes)
             for l in $(jq -r '.add[]' <<< "$plan"); do
-              [[ "$l" =~ ^(ready-to-merge|needs-human)$ ]] || exit 1
+              [[ "$l" =~ ^(ready-to-merge|needs-human)$ ]] || return 1
               gh api -X POST "repos/$GH_REPO/issues/$n/labels" -f "labels[]=$l" > /dev/null
             done
             for l in $(jq -r '.remove[]' <<< "$plan"); do
-              [[ "$l" =~ ^(ready-to-merge|needs-human)$ ]] || exit 1
+              [[ "$l" =~ ^(ready-to-merge|needs-human)$ ]] || return 1
               gh api -X DELETE "repos/$GH_REPO/issues/$n/labels/$l" > /dev/null || true
             done
             # App の bot が書いた、目印の付いたコメントを書き換える。無ければ作る
@@ -106,11 +121,20 @@ jobs:
               | jq -r --arg bot "$BOT" --arg mark "$MARKER" '.[] | select(.user.login == $bot and ((.body // "") | startswith($mark))) | .id' \
               | awk 'NR == 1')
             if [ -n "$id" ]; then
-              [[ "$id" =~ ^[0-9]+$ ]] || exit 1
+              [[ "$id" =~ ^[0-9]+$ ]] || return 1
               gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F "body=@$RUNNER_TEMP/human.md" > /dev/null
             else
               gh api -X POST "repos/$GH_REPO/issues/$n/comments" -F "body=@$RUNNER_TEMP/human.md" > /dev/null
             fi
+          }
+          while read -r n; do
+            [[ "$n" =~ ^[0-9]+$ ]] || { echo "PR 番号の形が不正"; exit 1; }
+            # 1件の失敗でほかの PR を止めない。|| の中だと set -e が効かないので、サブシェルの終了コードで見る
+            set +e
+            (set -e; handover "$n")
+            rc=$?
+            set -e
+            [ "$rc" -eq 0 ] || echo "::warning::PR #$n を人に回す書き込みに失敗した"
           done < "$RUNNER_TEMP/human.txt"
 
   check:
@@ -135,7 +159,11 @@ jobs:
     env:
       PR: ${{ matrix.pr }}
       SHA: ${{ matrix.sha }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Check settings
+        run: |
+          [ "$BOT" != "[bot]" ] || { echo "変数 AUTOMATION_APP_SLUG が空"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -241,9 +269,10 @@ jobs:
             --allowedTools "Read(*),Grep,Glob"
             --disallowedTools "WebFetch,WebSearch,Bash,Edit,Write,NotebookEdit,Task,Agent,Monitor"
 
-      # 書き込みのトークンは Claude の手順のあとに作る
+      # 書き込みのトークンは Claude の手順のあとに作る。
+      # 判定までの手順が失敗したときも、人に回すために作る（そのとき Claude の手順は動いていない）
       - id: app
-        if: ${{ !cancelled() && steps.evaluate.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
@@ -251,8 +280,30 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
 
+      - name: Hand over when the check could not finish
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.evaluate.outcome != 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "PR の形が不正"; exit 1; }
+          [ "$BOT" != "[bot]" ] || { echo "変数 AUTOMATION_APP_SLUG が空"; exit 1; }
+          printf '%s\n\n%s\n\n%s\n' "$MARKER" \
+            "自動の確認を最後まで実行できませんでした。人が確認してください。" \
+            "実行: $RUN_URL" > "$RUNNER_TEMP/fallback.md"
+          gh api -X POST "repos/$GH_REPO/issues/$PR/labels" -f "labels[]=needs-human" > /dev/null
+          gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/ready-to-merge" > /dev/null || true
+          id=$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments?per_page=100" \
+            | jq -r --arg bot "$BOT" --arg mark "$MARKER" '.[] | select(.user.login == $bot and ((.body // "") | startswith($mark))) | .id' \
+            | awk 'NR == 1')
+          if [ -n "$id" ]; then
+            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -F "body=@$RUNNER_TEMP/fallback.md" > /dev/null
+          else
+            gh api -X POST "repos/$GH_REPO/issues/$PR/comments" -F "body=@$RUNNER_TEMP/fallback.md" > /dev/null
+          fi
+
       - id: comment
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.evaluate.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PROSE: ${{ steps.prose.outcome == 'success' && steps.summary.outputs.structured_output || '' }}
@@ -290,7 +341,7 @@ jobs:
           fi
 
       - name: Labels
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.evaluate.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           LEAK: ${{ steps.comment.outputs.leak }}
@@ -324,7 +375,7 @@ jobs:
           fi
 
       - name: Issue for failed checks
-        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.app.outcome == 'success' && steps.evaluate.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |

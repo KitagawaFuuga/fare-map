@@ -327,6 +327,15 @@ describe("decide", () => {
     expect(v.reasons).toContain(
       "registry: registry の鍵が一覧と同じ（変わった）",
     );
+    // 鍵を取れなかったときは「変わった」ではなく「取れなかった」で不合格
+    const unknown = decideNpm([npm()], { registryKeysOk: "unknown" });
+    expect(unknown.pass).toBe(false);
+    expect(unknown.rows).toContainEqual({
+      subject: "registry",
+      check: "registry の鍵が一覧と同じ",
+      ok: false,
+      detail: "取れなかった",
+    });
     // 同じ、または渡さないときは行を足さず、pass のまま
     for (const extra of [{ registryKeysOk: true }, {}]) {
       const ok = decideNpm([npm()], extra);

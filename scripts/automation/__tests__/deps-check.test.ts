@@ -3,14 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  capPrs,
   commentBody,
   eligiblePrs,
   evaluate,
+  isGhPath,
   issueBody,
   labelPlan,
   parseVerdict,
   tableOf,
   usageFiles,
+  verdictLabelPlan,
 } from "@/scripts/automation/deps-check";
 import { decide } from "@/scripts/automation/deps-verdict";
 import type { DepsVerdict, NpmFacts } from "@/scripts/automation/deps-verdict";
@@ -88,6 +91,64 @@ describe("eligiblePrs", () => {
       eligible: [],
       humanPushed: [],
     });
+  });
+});
+
+describe("fix round 1: 一覧と上限", () => {
+  it("コミットが100件以上の PR は、全部を確かめきれないので humanPushed", async () => {
+    const r = await eligiblePrs([pr(1), pr(2)], async (n) =>
+      Array.from({ length: n === 1 ? 100 : 99 }, () => commit()),
+    );
+    expect(r).toEqual({
+      eligible: [{ number: 2, sha: SHA }],
+      humanPushed: [1],
+    });
+  });
+
+  it("上限を超えた PR は番号の小さい（古い）順に残し、残りを skipped に出す", () => {
+    const e = [9, 3, 7, 1, 5, 8, 2].map((number) => ({ number, sha: SHA }));
+    expect(capPrs(e, 5)).toEqual({
+      eligible: [1, 2, 3, 5, 7].map((number) => ({ number, sha: SHA })),
+      skipped: [8, 9],
+    });
+    expect(capPrs(e.slice(0, 2), 5)).toEqual({
+      eligible: [3, 9].map((number) => ({ number, sha: SHA })),
+      skipped: [],
+    });
+  });
+
+  it("gh api のパスは repos/ で始まる決まった形だけを通す", () => {
+    expect(
+      isGhPath("repos/KitagawaFuuga/fare-map/pulls/79/commits?per_page=100"),
+    ).toBe(true);
+    expect(isGhPath(`repos/actions/checkout/compare/${SHA}...main`)).toBe(true);
+    for (const bad of ["repos/a/../x", "orgs/x", "-X", "", "repos/a/b c"]) {
+      expect(isGhPath(bad)).toBe(false);
+    }
+  });
+
+  it("判定を読めないときの label-plan は needs-human を付け、ready-to-merge は付けない", () => {
+    for (const raw of [null, { pass: true }, "壊れた"]) {
+      expect(verdictLabelPlan(["ready-to-merge"], raw)).toEqual({
+        add: ["needs-human"],
+        remove: ["ready-to-merge"],
+      });
+    }
+    const ok = JSON.parse(
+      JSON.stringify(
+        decide({
+          sha: SHA,
+          npm: [],
+          actions: [],
+          problems: [],
+          checks: { ok: true, failed: [], pending: [] },
+          now: NOW,
+        }),
+      ),
+    ) as Record<string, unknown>;
+    expect(verdictLabelPlan([], { ...ok, pass: true }).add).toEqual([
+      "ready-to-merge",
+    ]);
   });
 });
 
@@ -404,8 +465,39 @@ describe("evaluate", () => {
       pinned: [KEY],
     });
     expect(v.rows).toContainEqual(
-      expect.objectContaining({ subject: "registry", ok: false }),
+      expect.objectContaining({
+        subject: "registry",
+        ok: false,
+        detail: "変わった",
+      }),
     );
+  });
+
+  it("registry の鍵を取れなかったときは『変わった』ではなく『取れなかった』", async () => {
+    for (const keysRes of [
+      () => new Response("", { status: 503 }),
+      () => {
+        throw new Error("down");
+      },
+    ]) {
+      const fetchFn = (async (url: string | URL | Request) =>
+        String(url).endsWith("/-/npm/v1/keys")
+          ? keysRes()
+          : new Response("", { status: 500 })) as typeof fetch;
+      const v = await evaluate(input, {
+        fetchFn,
+        gh: async () => ({}),
+        now: NOW,
+        pinned: [KEY],
+      });
+      expect(v.rows).toContainEqual(
+        expect.objectContaining({
+          subject: "registry",
+          ok: false,
+          detail: "取れなかった",
+        }),
+      );
+    }
   });
 
   it("Actions の変更は gh で確かめ、CI の check-run を読む", async () => {

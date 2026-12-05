@@ -32,6 +32,9 @@
 - Claude には作業ディレクトリの外を読ませも書かせもしない（`blockReadsOutsideWorkingDirectories`・`blockWritesOutsideWorkingDirectories`）。中の `.git` と実行用の `_temp` も読ませない（Action が読み取りのトークンを `.git/config` に書くため）。
   Read の deny はサンドボックスの中の git にも効くので、修正役は git を使わず、commit はワークフローが行う（メッセージは修正役が `.automation-out/commit-msg.txt` に書く）。
   commit の前に、作業ツリーと `.git` に git のフィルタ（`filter=`）の指定が無いかを見る。あれば、サンドボックスの外でコマンドが動くので commit せずに人に回す
+- 修正役のコマンドは必ずサンドボックスで動かす（`sandbox.allowUnsandboxedCommands: false`）。バックグラウンドの実行（`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`）と
+  サブエージェント・Monitor（`Task`・`Agent`・`Monitor`）は渡さない。修正役のコードが、サンドボックスの外で動くフックや後ろの手順と同時に動かないようにするため。
+  ワークフローが修正役の書いた `.automation-out` を読む前に、シンボリックリンクが無いかを見る（あれば読まずに人に回す）
   `Read(//home/**)` のような deny は、リポジトリ（`/home/runner/work/...`）まで塞ぐので使わない
 - 拒否された道具の呼び出し（Bash はコマンドも）は実行の要約欄に出る。修正の変更が無かったときは、AI の最後の報告を Issue のコメントに引用する（どちらも secret-scan を通してから）
 - ファイルを読む道具（Read・Grep・Glob）が1回でも拒否されたら、巡回は起票せずに失敗し、レビューは人に回す（中身を見ないまま「問題なし」と返すのを防ぐ）
@@ -74,8 +77,9 @@ Actions の画面でワークフローを無効にしても止まる。
    最初は Actions の画面から手動で1回ずつ流して、起票・PR・レビュー・ラベルを確かめる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。
-9. 最初は、`lib/` `app/` `components/` `hooks/` を変える修正はすべて人に回る（TDD の強制の Probity が CI の Claude で動くか、まだ確かめていないため）。
+9. `lib/` `app/` `components/` `hooks/` を変える修正はすべて人に回る。Probity のフックは CI でも呼ばれるが、環境変数の消去でトークンが消え、
+   判定役が「Not logged in」で全部止まる（2026-12-04、#77）。トークンは渡さないと決めた（[0012](decisions/0012-no-token-for-probity-in-ci.md)）ので、
+   `AUTOMATION_PROBITY_VERIFIED` は false のままにする。
    修正の実行の要約欄に「Probity: 呼ばれた N 回・止めた M 回」が出る（`PROBITY_LOG` に書かれたフックの記録から作る）。
-   止めた行には、理由の出どころ（判定・規則の失敗・Probity の失敗）が付く。失敗は認証や設定の読み込みで判定まで届かなかったことを表す。
-   `lib/` を変える修正で、呼ばれた回数が 0 でなく、止めた行が「判定」だけ（失敗が無い）であることを確かめたら、変数 `AUTOMATION_PROBITY_VERIFIED=true` にする。
+   止めた行には、理由の出どころ（判定・判定役の失敗・規則の失敗・Probity の失敗）が付く。判定役の失敗のうち決まった文言でないものは「判定」に見えるので、理由の文も読む。
 10. schedule の実行者が人でないと claude-code-action が止まる。Dependabot がワークフローを更新した後の定期実行が通るかを、最初の更新のあとで確かめる。

@@ -101,7 +101,11 @@ export function changedPackages(
   const changes: Change[] = [];
   const problems: string[] = [];
   for (const [path, raw] of Object.entries(head.packages)) {
-    if (path === "" || !isRecord(raw)) continue;
+    if (path === "") continue;
+    if (!isRecord(raw)) {
+      problems.push(`${show(path)}: 項目がオブジェクトでない`);
+      continue;
+    }
     const to = toEntry(path, raw);
     const baseRaw = base.packages[path];
     const from = isRecord(baseRaw) ? toEntry(path, baseRaw) : null;
@@ -128,6 +132,11 @@ export function bumpKind(
   if (from.includes("-") || to.includes("-")) return "other";
   const f = from.split("+")[0]?.split(".").map(Number) ?? [];
   const t = to.split("+")[0]?.split(".").map(Number) ?? [];
+  // 下げる向きは大きさを判断しない
+  for (let i = 0; i < 3; i++) {
+    if ((t[i] ?? 0) > (f[i] ?? 0)) break;
+    if ((t[i] ?? 0) < (f[i] ?? 0)) return "other";
+  }
   if (f[0] !== t[0]) return "major";
   if (f[1] !== t[1]) return "minor";
   if (f[2] !== t[2]) return "patch";

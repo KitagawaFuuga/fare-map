@@ -101,7 +101,7 @@ export function changedActions(
   const changes: ActionChange[] = [];
   for (const [repo, headShas] of head.shas) {
     const baseShas = base.shas.get(repo) ?? new Set<string>();
-    // base が1つに定まらないときは null（後段で fail closed）
+    // base に無い・1つに定まらないときは null（deps-verdict が「前の版がある」で不合格にする）
     const fromSha = baseShas.size === 1 ? ([...baseShas][0] ?? null) : null;
     for (const toSha of headShas) {
       if (!baseShas.has(toSha)) changes.push({ repo, fromSha, toSha });

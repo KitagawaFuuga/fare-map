@@ -700,6 +700,7 @@ async function runEvaluate(args: Args): Promise<boolean> {
       problems: ["判定の途中で止まった"],
       checks: { ok: false, failed: [], pending: [...EXPECTED_CHECKS] },
       now,
+      registryKeysOk: "unknown",
     });
   }
   print(verdict);

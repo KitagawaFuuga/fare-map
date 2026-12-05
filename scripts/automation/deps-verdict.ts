@@ -79,6 +79,7 @@ const CHECK_HOOKS = "インストール時の動きが増えていない";
 const CHECK_ADVISORY = "既知の脆弱性（high 以上）なし";
 const CHECK_REACHABLE = "既定のブランチからたどれる";
 const CHECK_COMMIT_AGE = "commit から14日（commit の自己申告の日付）";
+const CHECK_HAS_PREVIOUS = "前の版がある";
 const CHECK_REGISTRY_KEYS = "registry の鍵が一覧と同じ";
 const REGISTRY_SUBJECT = "registry";
 
@@ -297,7 +298,13 @@ function actionRows(f: ActionFacts): Row[] {
   }
   const { reachable, ageDays } = f.commit;
   const ageOk = Number.isFinite(ageDays) && ageDays >= MIN_DAYS;
+  // npm の新規の部品と同じく、前の版と比べられないものは人に回す
+  const fromRows =
+    f.change.fromSha === null
+      ? [row(CHECK_HAS_PREVIOUS, false, "新しく増えた")]
+      : [];
   return [
+    ...fromRows,
     row(
       CHECK_REACHABLE,
       reachable === true,
@@ -338,7 +345,7 @@ export function decide(input: {
   problems: string[];
   checks: ChecksState;
   now: Date;
-  registryKeysOk?: boolean | "unknown";
+  registryKeysOk: boolean | "unknown";
 }): DepsVerdict {
   const rows = [
     ...input.npm.flatMap((f) => npmRows(f, input.now)),
@@ -484,14 +491,22 @@ export function renderComment(
   );
   const hasProd = v.packages.some((p) => !p.dev);
 
-  out.push(
-    v.pass ? "## 結論: merge してよい" : "## 結論: merge しない",
-    "",
-    hasProd
-      ? "本番に入る部品を含みます。"
-      : "本番に入る部品は無い（開発用のみ）。",
-    "",
-  );
+  out.push(v.pass ? "## 結論: merge してよい" : "## 結論: merge しない", "");
+  if (v.packages.length > 0) {
+    out.push(
+      hasProd
+        ? "本番に入る部品を含みます。"
+        : "本番に入る部品は無い（開発用のみ）。",
+      "",
+    );
+  }
+  if (v.actions.length > 0) {
+    out.push(
+      "Actions の部品は CI とデプロイのワークフローで動き、本番の秘密情報（デプロイの認証）に触れうる。",
+      "",
+    );
+  }
+  if (SHA_RE.test(v.sha)) out.push(`確かめた commit: ${code(v.sha)}`, "");
   if (!v.pass) {
     // 部品名の行は行の構造から作り直し、名前は code span に入れる
     const rowByReason = new Map(
@@ -586,12 +601,13 @@ export function renderComment(
     links.push(
       `- ${code(p.name)}: https://www.npmjs.com/package/${p.name}/v/${p.to}`,
     );
+    // 来歴の署名（attestation）の中身はまだ確かめていないので、リポジトリは名乗りとして扱う
+    links.push(p.provenance ? "  - 来歴あり（中身は未検証）" : "  - 来歴なし");
     const repo = normalizeRepo(p.repository);
     if (repo !== null) {
-      const label = p.provenance
-        ? "来歴で確かめたリポジトリ"
-        : "名乗っているリポジトリ（未確認）";
-      links.push(`  - ${label}: https://github.com/${repo}`);
+      links.push(
+        `  - 名乗っているリポジトリ（未確認）: https://github.com/${repo}`,
+      );
     }
   }
   if (links.length > 0) out.push("### リンク", "", ...links, "");
@@ -609,7 +625,7 @@ export function renderComment(
   ) {
     out.push(
       "```",
-      `gh pr merge ${opts.pr} --merge --match-head-commit ${v.sha}`,
+      `gh pr merge ${opts.pr} --merge --admin --match-head-commit ${v.sha}`,
       "```",
       "",
     );

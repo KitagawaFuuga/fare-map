@@ -143,6 +143,7 @@ describe("fix round 1: 一覧と上限", () => {
           problems: [],
           checks: { ok: true, failed: [], pending: [] },
           now: NOW,
+          registryKeysOk: true,
         }),
       ),
     ) as Record<string, unknown>;
@@ -230,13 +231,18 @@ const verdictOf = (o: Partial<Parameters<typeof decide>[0]> = {}) =>
     npm: [facts("eslint", 3), facts("@types/node")],
     actions: [
       {
-        change: { repo: "actions/checkout", fromSha: null, toSha: SHA },
+        change: {
+          repo: "actions/checkout",
+          fromSha: "b".repeat(40),
+          toSha: SHA,
+        },
         commit: { reachable: true, ageDays: 30 },
       },
     ],
     problems: [],
     checks: { ok: false, failed: ["e2e"], pending: ["lighthouse"] },
     now: NOW,
+    registryKeysOk: true,
     ...o,
   });
 

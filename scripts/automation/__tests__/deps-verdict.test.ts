@@ -76,6 +76,7 @@ const decideNpm = (facts: NpmFacts[], extra: Record<string, unknown> = {}) =>
     problems: [],
     checks: okChecks,
     now: NOW,
+    registryKeysOk: true,
     ...extra,
   });
 
@@ -596,7 +597,9 @@ describe("renderComment", () => {
   it("sha・match-head-commit・npmjs.com のリンク・目印・決まった文を含む", () => {
     const out = renderComment(verdictOf(true), opts);
     expect(out.startsWith("<!-- deps-check -->")).toBe(true);
-    expect(out).toContain(`gh pr merge 42 --merge --match-head-commit ${SHA}`);
+    expect(out).toContain(
+      `gh pr merge 42 --merge --admin --match-head-commit ${SHA}`,
+    );
     expect(out).toContain("https://www.npmjs.com/package/foo/v/1.0.1");
     expect(out).toContain("main が進むと");
     expect(out).toContain("目安");
@@ -604,17 +607,20 @@ describe("renderComment", () => {
     expect(out).toContain("`foo`");
   });
 
-  it("来歴があれば『来歴で確かめたリポジトリ』、無ければ『未確認』", () => {
+  it("来歴の有無にかかわらず、リポジトリは『名乗っているリポジトリ（未確認）』と書き、来歴は別の事実として書く", () => {
     const withProv = renderComment(verdictOf(true), opts);
-    expect(withProv).toContain("来歴で確かめたリポジトリ");
-    expect(withProv).toContain("https://github.com/foo/bar");
-    expect(withProv).not.toContain("未確認");
+    expect(withProv).not.toContain("来歴で確かめた");
+    expect(withProv).toContain(
+      "名乗っているリポジトリ（未確認）: https://github.com/foo/bar",
+    );
+    expect(withProv).toContain("来歴あり（中身は未検証）");
     const noProv = renderComment(
       decideNpm([npm("foo", { toInfo: info({ hasProvenance: false }) })]),
       opts,
     );
     expect(noProv).toContain("名乗っているリポジトリ（未確認）");
-    expect(noProv).not.toContain("来歴で確かめたリポジトリ");
+    expect(noProv).toContain("来歴なし");
+    expect(noProv).not.toContain("来歴あり");
   });
 
   it("形の合わない repository はリンクにしない", () => {
@@ -737,7 +743,7 @@ describe("fix round 1", () => {
   const opts = { pr: 42, prose: null, usage: {}, screensUrl: null };
   const failing = () =>
     decideNpm([npm("foo", { toInfo: info({ signatureOk: false }) })]);
-  const MERGE = `gh pr merge 42 --merge --match-head-commit ${SHA}`;
+  const MERGE = `gh pr merge 42 --merge --admin --match-head-commit ${SHA}`;
 
   // 見出しが自分たちのもの1つだけで、prose が fence の中にあり、merge の枠が壊れていないこと
   const intact = (out: string, prose: string, pass: boolean) => {
@@ -846,5 +852,55 @@ describe("fix round 1", () => {
     expect(
       rowOf(decideNpm([f]), "インストール時の動きが増えていない")?.ok,
     ).toBe(false);
+  });
+});
+
+describe("final fix round", () => {
+  const opts = { pr: 42, prose: null, usage: {}, screensUrl: null };
+  const action = (fromSha: string | null): ActionFacts => ({
+    change: { repo: "actions/checkout", fromSha, toSha: OTHER },
+    commit: { reachable: true, ageDays: 20 },
+  });
+
+  it("Actions の部品が新しく増えたときは『前の版がある』が不合格で、pass は false", () => {
+    const v = decideNpm([], { actions: [action(null)] });
+    expect(v.pass).toBe(false);
+    expect(v.rows).toContainEqual({
+      subject: "actions/checkout",
+      check: "前の版がある",
+      ok: false,
+      detail: "新しく増えた",
+    });
+    const old = decideNpm([], { actions: [action(SHA)] });
+    expect(old.pass).toBe(true);
+    expect(old.rows.some((r) => r.check === "前の版がある")).toBe(false);
+  });
+
+  it("Actions の部品があれば決まった1文を出し、npm の部品が無ければ本番・開発の行を出さない", () => {
+    const out = renderComment(decideNpm([], { actions: [action(SHA)] }), opts);
+    expect(out).toContain(
+      "Actions の部品は CI とデプロイのワークフローで動き、本番の秘密情報（デプロイの認証）に触れうる",
+    );
+    expect(out).not.toContain("本番に入る部品");
+    const npmOnly = renderComment(decideNpm([npm()]), opts);
+    expect(npmOnly).toContain("本番に入る部品");
+    expect(npmOnly).not.toContain("Actions の部品は CI");
+  });
+
+  it("不合格のコメントにも判定した SHA を code span で書き、merge コマンドは出さない", () => {
+    const out = renderComment(
+      decideNpm([npm("foo", { toInfo: info({ signatureOk: false }) })]),
+      opts,
+    );
+    expect(out).toContain(`\`${SHA}\``);
+    expect(out).not.toContain("gh pr merge");
+    const bad = renderComment(
+      {
+        ...decideNpm([npm("foo", { toInfo: info({ signatureOk: false }) })]),
+        sha: "x`y",
+      },
+      opts,
+    );
+    expect(bad).not.toContain("x`y");
   });
 });

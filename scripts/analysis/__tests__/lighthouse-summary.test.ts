@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  LIMIT,
   parseManifest,
   summarize,
   toMarkdown,
@@ -86,6 +89,35 @@ describe("toMarkdown", () => {
     expect(md).toContain("| / | 95 | 2.50 s | 0.100 | 200 ms |");
     const row = md.split("\n").find((l) => l.startsWith("| / |"));
     expect(row).not.toContain("⚠");
+  });
+});
+
+describe("基準値と lighthouserc.json", () => {
+  it("LIMIT が lighthouserc.json の assert と同じ値（片方だけ変えると CI の警告と ⚠ が食い違う）", () => {
+    const rc = JSON.parse(
+      readFileSync(join(process.cwd(), "lighthouserc.json"), "utf8"),
+    ) as {
+      ci: {
+        assert: {
+          assertions: Record<
+            string,
+            [string, { maxNumericValue?: number; minScore?: number }]
+          >;
+        };
+      };
+    };
+    const option = (audit: string) => {
+      const a = rc.ci.assert.assertions[audit];
+      if (!a) throw new Error(`lighthouserc.json に ${audit} の assert がない`);
+      return a[1];
+    };
+    const minScore = option("categories:performance").minScore ?? NaN;
+    expect(LIMIT).toEqual({
+      performance: Math.round(minScore * 100),
+      lcpMs: option("largest-contentful-paint").maxNumericValue,
+      cls: option("cumulative-layout-shift").maxNumericValue,
+      tbtMs: option("total-blocking-time").maxNumericValue,
+    });
   });
 });
 

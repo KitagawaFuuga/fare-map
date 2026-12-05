@@ -7,7 +7,7 @@ export type InstallHooks = { scripts: string[]; bindingGyp: boolean };
 
 const REGISTRY = "https://registry.npmjs.org/";
 const HOOK_NAMES = ["install", "postinstall", "preinstall", "prepare"];
-const MAX_TAR_BYTES = 200 * 1024 * 1024;
+export const MAX_TAR_BYTES = 200 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024;
 const BLOCK = 512;
 const INTEGRITY_RE = /^sha512-([A-Za-z0-9+/]{86}==)$/;
@@ -172,12 +172,15 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
 export function installHooksFromTarball(
   tgz: Buffer,
   integrity: string,
+  opts: { maxTarBytes?: number } = {},
 ): InstallHooks | { error: string } {
   if (!integrityMatches(tgz, integrity))
     return { error: "tarball の integrity が合わない" };
   let tar: Buffer;
   try {
-    tar = gunzipSync(tgz, { maxOutputLength: MAX_TAR_BYTES });
+    tar = gunzipSync(tgz, {
+      maxOutputLength: opts.maxTarBytes ?? MAX_TAR_BYTES,
+    });
   } catch (e) {
     return { error: `tarball を展開できない: ${message(e).slice(0, 80)}` };
   }

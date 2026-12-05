@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
+  MAX_TAR_BYTES,
   fetchInstallHooks,
   installHooksFromTarball,
 } from "@/scripts/automation/deps-tarball";
@@ -252,11 +253,20 @@ describe("installHooksFromTarball", () => {
     );
   });
 
-  it("展開後が上限を超える tgz は error", () => {
-    const big = gzipSync(Buffer.alloc(201 * 1024 * 1024));
-    expect(installHooksFromTarball(big, integrityOf(big))).toHaveProperty(
-      "error",
-    );
+  it("展開後が上限を超える tgz は error（上限を 1 MiB にして 2 MiB を渡す）", () => {
+    const { tgz, integrity } = pack([
+      { name: "package/package.json", body: pj({}) },
+      { name: "package/big.txt", body: "x".repeat(2 * 1024 * 1024) },
+    ]);
+    // 上限が無ければ通る中身なので、error は上限によるもの
+    expect(installHooksFromTarball(tgz, integrity)).not.toHaveProperty("error");
+    expect(
+      installHooksFromTarball(tgz, integrity, { maxTarBytes: 1024 * 1024 }),
+    ).toHaveProperty("error");
+  });
+
+  it("展開後の上限の既定は 200 MiB", () => {
+    expect(MAX_TAR_BYTES).toBe(200 * 1024 * 1024);
   });
 
   it("gzip でないデータは error", () => {

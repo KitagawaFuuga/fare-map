@@ -24,7 +24,10 @@ concurrency:
 
 jobs:
   unlabel:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    # edited はタイトル・本文の変更でも来るので、base が変わったときだけ扱う
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -34,4 +37,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$PR" =~ ^[0-9]+$ ]] || { echo "PR 番号の形が違う"; exit 1; }
-          gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label ready-to-merge || true
+          # ラベルが付いていない（404）ときだけ許す。権限の不足などは落として見えるようにする
+          if ! out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/ready-to-merge" 2>&1); then
+            if grep -q "HTTP 404" <<<"$out"; then
+              echo "ready-to-merge は付いていない"
+            else
+              echo "$out"
+              exit 1
+            fi
+          fi

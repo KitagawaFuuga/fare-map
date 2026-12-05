@@ -147,15 +147,20 @@ jobs:
           # （/home/** の deny はリポジトリ自体を塞ぐので使わない）。
           # .git も読ませない。Action が読み取りのトークンを .git/config の origin に書くため。Read の deny はサンドボックスの中の
           # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
+          # 修正役のコマンドは必ずサンドボックスで動かし（外す指定を許さない）、バックグラウンドで動かし続けさせない
+          # （サンドボックスの外で動くフックや後ろの手順と同時に、修正役のコードが動かないように）
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
-          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000"},
-           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
+          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"},
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]},
+           "sandbox":{"allowUnsandboxedCommands":false}}
           JSON
 
       - id: claude
         uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+          # 設定の env より先に読まれる場合に備えて、プロセスの環境にも置く
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           # Probity のフックが呼ばれた記録（.claude/settings.json が --debug に渡す）。リポジトリの外に置き、commit に混ぜない
           PROBITY_LOG: ${{ runner.temp }}/probity.jsonl
         with:
@@ -171,7 +176,7 @@ jobs:
             --model ${{ vars.AUTOMATION_MODEL || 'opus' }}
             --max-turns 80
             --allowedTools "Read(*),Edit(*),Write(*),Grep,Glob,Bash(npm test),Bash(npm run typecheck),Bash(npm run lint),Bash(npm run format),Bash(npm run format:check),Bash(npm run e2e),Bash(npm run e2e -- :*),Bash(npx vitest run:*)"
-            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts)"
+            --disallowedTools "Edit(scripts/hooks/**),Write(scripts/hooks/**),Edit(node_modules/**),Write(node_modules/**),Edit(.claude/**),Write(.claude/**),Edit(.git/**),Write(.git/**),Edit(probity.config.ts),Write(probity.config.ts),Task,Agent,Monitor"
 
       - name: Result
         id: result
@@ -189,7 +194,11 @@ jobs:
           # 名前は Action が git config を上書きするので、commit のときに渡す
           blocked_commit=""
           commit_failed=""
-          if [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
+          # .automation-out は修正役が書く。シンボリックリンクだと、ここ（サンドボックスの外）で読むときに外のファイルを指せるので、読む前に見る
+          symlinked=""
+          if [ -n "$(find .automation-out -type l 2>/dev/null | head -n 1)" ]; then
+            symlinked="修正役が書く .automation-out にシンボリックリンクがあったので、中身を読まず、commit もしませんでした。"
+          elif [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
             # status・add は clean フィルタのコマンドを動かす。Claude が .gitattributes や .git の設定に filter を仕込むと、
             # ここ（サンドボックスの外）でコマンドが動くので、フィルタの指定があれば git の作業ツリーに触れる前に止める
             # （runner 全体の設定には Git LFS の filter.lfs があるので、リポジトリの設定だけを見る）
@@ -234,7 +243,11 @@ jobs:
             echo "### 修正（${ROUND} 回目）: 要約に秘密情報らしいものがあったので載せない" >> "$GITHUB_STEP_SUMMARY"
           fi
           delim="EOF_$(openssl rand -hex 16)"
-          if [ "$CLAUDE" != "success" ]; then
+          if [ -n "$symlinked" ]; then
+            # 仕込みの疑いがあるので、途中で終わった実行でも次の晩に試し直さず人に回す
+            echo "status=no-fix" >> "$GITHUB_OUTPUT"
+            { echo "reason<<$delim"; echo "$symlinked"; echo "$delim"; } >> "$GITHUB_OUTPUT"
+          elif [ "$CLAUDE" != "success" ]; then
             # 枠切れ・ターンの上限など。途中までの commit は出さない
             echo "status=failed" >> "$GITHUB_OUTPUT"
             { echo "reason<<$delim"; echo "修正の Claude が最後まで終わりませんでした（$CLAUDE）。枠切れかターンの上限の可能性があります。"; echo "$delim"; } >> "$GITHUB_OUTPUT"

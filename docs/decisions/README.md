@@ -46,3 +46,4 @@
 - [0009: 問題の発見から PR のレビューまでを AI に任せる](0009-automated-development.md)
 - [0010: merge に承認1件を要るようにする](0010-require-approval-for-merge.md)
 - [0011: 本番のイメージのビルドで Actions のキャッシュを使わない](0011-no-actions-cache-for-image.md)
+- [0012: 自動修正の中の Probity には Claude のトークンを渡さない](0012-no-token-for-probity-in-ci.md)

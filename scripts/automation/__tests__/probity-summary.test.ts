@@ -79,6 +79,50 @@ describe("probitySummary", () => {
     ]);
   });
 
+  it("判定役の出力を読めなかったときは、trace 上は判定でも「判定役の失敗」とする", () => {
+    // 2026-12-04 の #77: 判定役がログインしておらず、この理由で全部止まった
+    const log = [
+      entry(
+        "/repo/lib/a.ts",
+        deny(
+          "Probity: could not parse verdict from validator output: Not logged in",
+        ),
+        evaluated,
+      ),
+      entry(
+        "/repo/lib/b.ts",
+        deny("validator returned unexpected shape at kind: x"),
+        evaluated,
+      ),
+      entry(
+        "/repo/lib/c.ts",
+        deny("no result message received: SDK query stream ended"),
+        evaluated,
+      ),
+      // SDK が投げた失敗（判定役のプロセスが落ちた）も Probity の中で violation になる
+      entry(
+        "/repo/lib/e.ts",
+        deny("Claude Code process exited with code 1"),
+        evaluated,
+      ),
+      // 判定の文中に同じ語があっても、先頭でなければ判定のまま
+      entry(
+        "/repo/lib/d.ts",
+        deny(
+          "Probity: test says could not parse verdict from validator output",
+        ),
+        evaluated,
+      ),
+    ].join("\n");
+    expect(probitySummary(log).split("\n").slice(2)).toEqual([
+      "- `/repo/lib/a.ts`（判定役の失敗）: Probity: could not parse verdict from validator output: Not logged in",
+      "- `/repo/lib/b.ts`（判定役の失敗）: validator returned unexpected shape at kind: x",
+      "- `/repo/lib/c.ts`（判定役の失敗）: no result message received: SDK query stream ended",
+      "- `/repo/lib/e.ts`（判定役の失敗）: Claude Code process exited with code 1",
+      "- `/repo/lib/d.ts`（判定）: Probity: test says could not parse verdict from validator output",
+    ]);
+  });
+
   it("NotebookEdit のように notebook_path で渡されたパスも出す", () => {
     const log = entry("/repo/a.ipynb", deny("v"), evaluated, "notebook_path");
     expect(probitySummary(log)).toContain("- `/repo/a.ipynb`（判定）: v");

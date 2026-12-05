@@ -103,6 +103,9 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
   let off = 0;
   let paxPath: string | null = null;
   let longName: string | null = null;
+  // x か L を読んで、まだ実体の見出しが来ていない状態。
+  // node-tar は後に来た方を勝たせたり x を重ねたりするので、重なりは読み方が割れる。許さない。
+  let pending = false;
   while (off < tar.length) {
     if (off + BLOCK > tar.length) return { error: "tar の末尾が中途半端" };
     const h = tar.subarray(off, off + BLOCK);
@@ -126,13 +129,17 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
       return {
         error: `tar の typeflag を許していない: ${JSON.stringify(type)}`,
       };
+    if ((type === "x" || type === "L") && pending)
+      return { error: "x や L の見出しが実体の前に重なっている" };
     if (type === "x") {
+      pending = true;
       const rec = parsePax(body);
       if (rec === null) return { error: "pax の見出しが読めない" };
       paxPath = rec.get("path") ?? null;
       continue;
     }
     if (type === "L") {
+      pending = true;
       // 末尾の NUL 1つは普通。途中の NUL は canonicalName が落とす
       longName = body.toString("utf8").replace(/\0$/, "");
       continue;
@@ -145,6 +152,7 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
     else if (longName !== null) name = longName;
     paxPath = null;
     longName = null;
+    pending = false;
     const isDir = type === "5";
     if (!canonicalName(name, isDir))
       return {
@@ -156,6 +164,8 @@ function readTar(tar: Buffer): TarFile[] | { error: string } {
       isDir,
     });
   }
+  if (pending)
+    return { error: "x や L の後に実体の見出しが来ないまま終わった" };
   return files;
 }
 

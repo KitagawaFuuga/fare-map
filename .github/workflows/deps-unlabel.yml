@@ -17,11 +17,6 @@ on:
 permissions:
   pull-requests: write
 
-concurrency:
-  # deps-check.yml の check ジョブと同じグループで直列にする
-  group: deps-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
   unlabel:
     # edited はタイトル・本文の変更でも来るので、base が変わったときだけ扱う
@@ -30,6 +25,11 @@ jobs:
       (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # deps-check.yml の check ジョブと同じグループで直列にする。
+    # ジョブに置くので、if で飛ばすイベント（タイトル・本文の edited）はグループに入らず、待っている実行を取り消さない
+    concurrency:
+      group: deps-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     steps:
       - name: Remove ready-to-merge
         env:

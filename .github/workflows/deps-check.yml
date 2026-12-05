@@ -17,6 +17,12 @@ permissions:
   actions: read
   pull-requests: read
 
+# 夜の実行どうしは重ねない（手動の実行が夜と重なっても、後の方は待つ）。
+# PR ごとの deps-pr-N はジョブの concurrency で、ワークフローのこのグループとは別に効く
+concurrency:
+  group: deps-check
+  cancel-in-progress: false
+
 defaults:
   run:
     # GitHub の bash は -eo pipefail で動く（パイプの途中の失敗を見逃さない）
@@ -351,6 +357,10 @@ jobs:
           head=$(gh pr view "$PR" --repo "$GH_REPO" --json headRefOid --jq .headRefOid)
           if [ "$head" != "$SHA" ]; then
             echo "判定のあとで PR の先頭が変わったので、ラベルを付けない"
+            # 古い判定の ready-to-merge が残らないよう外す。付いていない（404）ときだけ許す
+            if ! out=$(gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/ready-to-merge" 2>&1); then
+              grep -q "HTTP 404" <<< "$out" || echo "::warning::PR #$PR の ready-to-merge を外せなかった: $out"
+            fi
             exit 0
           fi
           gh api "repos/$GH_REPO/issues/$PR/labels" --jq '[.[].name]' > "$RUNNER_TEMP/current.json"

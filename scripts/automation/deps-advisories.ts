@@ -88,11 +88,15 @@ export async function highAdvisories(
     if ("error" in res) return res;
     const json = res.json;
     for (const key of Object.keys(json)) {
-      if (!(key in body))
+      // in は Object の組み込みの名前（constructor など）にも true を返すので使わない
+      if (!Object.hasOwn(body, key))
         return { error: `要求していない名前が応答にある: ${key.slice(0, 80)}` };
     }
     for (const p of group) {
-      const ids = highIds(json[p.name] ?? [], p.name);
+      const ids = highIds(
+        Object.hasOwn(json, p.name) ? json[p.name] : [],
+        p.name,
+      );
       if ("error" in ids) return ids;
       found.set(`${p.name}@${p.version}`, ids);
     }

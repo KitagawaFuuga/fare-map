@@ -15,6 +15,7 @@ export type ActionCheck =
 const USES_LINE_RE = /^\s*(?:-\s+)?uses\s*:(.*)$/;
 // USES_LINE_RE で読めない形（フロー形式・引用符つきキー）の見張り。見つけたら人に回す
 const USES_TRIPWIRE_RE = /\buses["']?\s*:/;
+const COMMENT_LINE_RE = /^[ \t]*#/;
 const BRANCH_RE = /^[A-Za-z0-9._/-]+$/;
 const ISO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -48,11 +49,12 @@ function scan(files: Record<string, string>): Parsed {
   const shas = new Map<string, Set<string>>();
   const problems: string[] = [];
   for (const [path, text] of Object.entries(files)) {
-    for (const [i, line] of text.split(/\r?\n/).entries()) {
+    // YAML は CR だけも改行として扱う
+    for (const [i, line] of text.split(/\r\n|\r|\n/).entries()) {
       const m = USES_LINE_RE.exec(line);
       if (!m) {
-        // 全行コメントはキーを持てないので見張らない
-        if (!line.trimStart().startsWith("#") && USES_TRIPWIRE_RE.test(line))
+        // 全行コメントはキーを持てないので見張らない。YAML の空白は空白とタブだけ
+        if (!COMMENT_LINE_RE.test(line) && USES_TRIPWIRE_RE.test(line))
           problems.push(
             `${path.slice(0, 80)}:${i + 1}: 読めない形の uses: ${show(line.trim())}`,
           );

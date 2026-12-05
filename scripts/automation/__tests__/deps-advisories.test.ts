@@ -223,4 +223,20 @@ describe("highAdvisories", () => {
       await highAdvisories([{ name: "foo", version: "1.0.0" }], fn),
     ).toHaveProperty("error");
   });
+
+  it("応答の名前が Object の組み込みの名前（constructor など）でも、要求していなければ error", async () => {
+    const { fn } = mockFetch(() => ({
+      text: JSON.stringify({ constructor: [adv(1, "high")] }),
+    }));
+    expect(
+      await highAdvisories([{ name: "foo", version: "1.0.0" }], fn),
+    ).toHaveProperty("error");
+  });
+
+  it("constructor という名前の部品が応答に無ければ、組み込みの値を読まずに空として扱う", async () => {
+    const { fn } = mockFetch(() => ({ text: "{}" }));
+    expect(
+      await highAdvisories([{ name: "constructor", version: "1.0.0" }], fn),
+    ).toEqual([]);
+  });
 });

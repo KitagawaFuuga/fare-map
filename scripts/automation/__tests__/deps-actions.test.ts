@@ -163,6 +163,20 @@ describe("changedActions", () => {
     expect(changedActions({}, head)).toEqual({ changes: [], problems: [] });
   });
 
+  it("CR だけの改行の後ろの uses も別の行として読み、前のコメント行に隠れない", () => {
+    const head = {
+      [WF]: `jobs:\n  x:\n    steps:\n      # c\r      - uses: actions/checkout@${B}\n`,
+    };
+    expect(changedActions({}, head).changes).toEqual([
+      { repo: "actions/checkout", fromSha: null, toSha: B },
+    ]);
+  });
+
+  it("空白とタブ以外（NBSP など）の後ろの # はコメントとみなさず、uses: があれば problems に積む", () => {
+    const head = { [WF]: wf(`\u00a0# - uses: o/r@${B}`) };
+    expect(changedActions({}, head).problems).toHaveLength(1);
+  });
+
   it("末尾コメントつきのフロー形式 uses は problems に積む", () => {
     const head = { [WF]: wf(`      - { uses: o/r@${B} } # c`) };
     expect(changedActions({}, head).problems).toHaveLength(1);

@@ -53,8 +53,8 @@ export async function fetchPackument(
     return {
       error: `パッケージ名の形が不正: ${JSON.stringify(name.slice(0, 80))}`,
     };
-  // scope の「/」は %2f にしないと registry が引けない
-  return getJson(REGISTRY + name.replace("/", "%2f"), fetchFn);
+  // scope の「/」は %2f にしないと registry が引けない（NAME_RE で「/」は1つまでだが、全部置き換える）
+  return getJson(REGISTRY + name.replaceAll("/", "%2f"), fetchFn);
 }
 
 export function verifySignature(

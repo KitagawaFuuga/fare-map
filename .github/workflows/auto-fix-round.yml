@@ -195,8 +195,19 @@ jobs:
           blocked_commit=""
           commit_failed=""
           # .automation-out は修正役が書く。シンボリックリンクだと、ここ（サンドボックスの外）で読むときに外のファイルを指せるので、読む前に見る
+          # 権限を外して find に中を見せない手があるので、find が失敗しても、読むファイルそのものがリンクでも止める
+          unsafe_out() {
+            [ -e .automation-out ] || [ -L .automation-out ] || return 1
+            local found
+            found=$(find .automation-out -type l 2>/dev/null) || return 0
+            [ -n "$found" ] && return 0
+            for f in .automation-out .automation-out/no-fix.md .automation-out/commit-msg.txt .automation-out/pr-body.md; do
+              [ -L "$f" ] && return 0
+            done
+            return 1
+          }
           symlinked=""
-          if [ -n "$(find .automation-out -type l 2>/dev/null | head -n 1)" ]; then
+          if unsafe_out; then
             symlinked="修正役が書く .automation-out にシンボリックリンクがあったので、中身を読まず、commit もしませんでした。"
           elif [ "$CLAUDE" = "success" ] && [ ! -f .automation-out/no-fix.md ]; then
             # status・add は clean フィルタのコマンドを動かす。Claude が .gitattributes や .git の設定に filter を仕込むと、

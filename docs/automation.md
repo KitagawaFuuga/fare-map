@@ -32,9 +32,9 @@
 - Claude には作業ディレクトリの外を読ませも書かせもしない（`blockReadsOutsideWorkingDirectories`・`blockWritesOutsideWorkingDirectories`）。中の `.git` と実行用の `_temp` も読ませない（Action が読み取りのトークンを `.git/config` に書くため）。
   Read の deny はサンドボックスの中の git にも効くので、修正役は git を使わず、commit はワークフローが行う（メッセージは修正役が `.automation-out/commit-msg.txt` に書く）。
   commit の前に、作業ツリーと `.git` に git のフィルタ（`filter=`）の指定が無いかを見る。あれば、サンドボックスの外でコマンドが動くので commit せずに人に回す
-- 修正役のコマンドは必ずサンドボックスで動かす（`sandbox.allowUnsandboxedCommands: false`）。バックグラウンドの実行（`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`）と
+- 修正役のコマンドは必ずサンドボックスで動かす（`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` が強制する。念のため `sandbox.allowUnsandboxedCommands: false` も置く）。バックグラウンドの実行（`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`）と
   サブエージェント・Monitor（`Task`・`Agent`・`Monitor`）は渡さない。修正役のコードが、サンドボックスの外で動くフックや後ろの手順と同時に動かないようにするため。
-  ワークフローが修正役の書いた `.automation-out` を読む前に、シンボリックリンクが無いかを見る（あれば読まずに人に回す）
+  ワークフローが修正役の書いた `.automation-out` を読む前に、シンボリックリンクが無いかを見る（あれば、または中を調べられなければ、読まずに人に回す。ハードリンクは見分けられない）
   `Read(//home/**)` のような deny は、リポジトリ（`/home/runner/work/...`）まで塞ぐので使わない
 - 拒否された道具の呼び出し（Bash はコマンドも）は実行の要約欄に出る。修正の変更が無かったときは、AI の最後の報告を Issue のコメントに引用する（どちらも secret-scan を通してから）
 - ファイルを読む道具（Read・Grep・Glob）が1回でも拒否されたら、巡回は起票せずに失敗し、レビューは人に回す（中身を見ないまま「問題なし」と返すのを防ぐ）

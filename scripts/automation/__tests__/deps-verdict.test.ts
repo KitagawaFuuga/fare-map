@@ -315,6 +315,26 @@ describe("decide", () => {
     expect(c.reasons.join("\n")).toContain("e2e");
   });
 
+  it("registry の鍵が一覧と違えば、ほかが全部合格でも registry の行が不合格で pass は false", () => {
+    const v = decideNpm([npm()], { registryKeysOk: false });
+    expect(v.pass).toBe(false);
+    expect(v.rows).toContainEqual({
+      subject: "registry",
+      check: "registry の鍵が一覧と同じ",
+      ok: false,
+      detail: "変わった",
+    });
+    expect(v.reasons).toContain(
+      "registry: registry の鍵が一覧と同じ（変わった）",
+    );
+    // 同じ、または渡さないときは行を足さず、pass のまま
+    for (const extra of [{ registryKeysOk: true }, {}]) {
+      const ok = decideNpm([npm()], extra);
+      expect(ok.pass).toBe(true);
+      expect(ok.rows.some((r) => r.subject === "registry")).toBe(false);
+    }
+  });
+
   it("変わった部品が無ければ pass は false で『変わった部品が見つからない』", () => {
     const v = decideNpm([]);
     expect(v.pass).toBe(false);
@@ -609,6 +629,16 @@ describe("renderComment", () => {
     expect(out).toContain("registry の署名");
     const good = renderComment(verdictOf(true), opts);
     expect(good).toContain("merge してよい");
+  });
+
+  it("registry の鍵が変わったときは、理由と表に registry と書き、形の合わない名前にしない", () => {
+    const out = renderComment(
+      decideNpm([npm()], { registryKeysOk: false }),
+      opts,
+    );
+    expect(out).toContain("- registry: registry の鍵が一覧と同じ（変わった）");
+    expect(out).toContain("| registry | registry の鍵が一覧と同じ | 不合格 |");
+    expect(out).not.toContain("形の合わない名前");
   });
 
   it("本番に入る部品（dev == false）の有無を結論に書く", () => {

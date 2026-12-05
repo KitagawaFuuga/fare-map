@@ -79,6 +79,8 @@ const CHECK_HOOKS = "インストール時の動きが増えていない";
 const CHECK_ADVISORY = "既知の脆弱性（high 以上）なし";
 const CHECK_REACHABLE = "既定のブランチからたどれる";
 const CHECK_COMMIT_AGE = "commit から14日（commit の自己申告の日付）";
+const CHECK_REGISTRY_KEYS = "registry の鍵が一覧と同じ";
+const REGISTRY_SUBJECT = "registry";
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -336,11 +338,21 @@ export function decide(input: {
   problems: string[];
   checks: ChecksState;
   now: Date;
+  registryKeysOk?: boolean;
 }): DepsVerdict {
   const rows = [
     ...input.npm.flatMap((f) => npmRows(f, input.now)),
     ...input.actions.flatMap((f) => actionRows(f)),
   ];
+  // 鍵が差し替わったら署名の確認そのものを信用できないので、どの PR も通さない
+  if (input.registryKeysOk === false) {
+    rows.push({
+      subject: REGISTRY_SUBJECT,
+      check: CHECK_REGISTRY_KEYS,
+      ok: false,
+      detail: "変わった",
+    });
+  }
   const reasons: string[] = [];
   if (input.npm.length === 0 && input.actions.length === 0) {
     reasons.push("変わった部品が見つからない");
@@ -435,6 +447,7 @@ function code(v: string): string {
 }
 
 function subjectCell(subject: string): string {
+  if (subject === REGISTRY_SUBJECT) return REGISTRY_SUBJECT;
   const at = subject.lastIndexOf("@");
   if (
     at > 0 &&

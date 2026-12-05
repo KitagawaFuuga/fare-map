@@ -122,7 +122,13 @@ function parseFinding(v: unknown): Finding | null {
   const files =
     Array.isArray(v.files) &&
     v.files.every((f): f is string => typeof f === "string")
-      ? v.files.map((f) => f.trim().replace(/^(\.\/|\/)+/, ""))
+      ? v.files.map((f) =>
+          f
+            .trim()
+            .replace(/^`|`$/g, "")
+            .replace(/\\/g, "/")
+            .replace(/^(\.\/|\/)+/, ""),
+        )
       : [];
   return {
     title: fields.title ?? "",

@@ -69,19 +69,23 @@ describe("toIssues", () => {
         findings: [
           finding({ title: "指示", files: ["./AGENTS.md"] }),
           finding({ title: "CI", files: ["/.github/workflows/ci.yml"] }),
+          finding({ title: "区切り", files: [".github\\workflows\\ci.yml"] }),
+          finding({ title: "囲み", files: ["`AGENTS.md`"] }),
           finding({ title: "本体", files: ["lib/geo.ts", "docs/x.md"] }),
           // 書かなかった・形が違うときは今までどおり（直す側の検査が止める）
           finding({ title: "無し", files: undefined }),
           finding({ title: "形違い", files: "AGENTS.md" }),
         ],
       },
-      5,
+      10,
     );
     expect(
       issues.map((i) => [i.title, i.labels.includes("needs-human")]),
     ).toEqual([
       ["指示", true],
       ["CI", true],
+      ["区切り", true],
+      ["囲み", true],
       ["本体", false],
       ["無し", false],
       ["形違い", false],

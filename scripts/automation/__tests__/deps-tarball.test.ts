@@ -445,13 +445,13 @@ describe("pax と長い名前の重なり", () => {
     expectError([okPkg, L("package/a")]);
   });
   it("pax の path が / で始まる名前は error（根の不一致では拾えない形）", () => {
-    expectError([x(paxRecord("path", "/package/package.json")), z]);
+    expectError([okPkg, x(paxRecord("path", "/package/a")), z]);
   });
   it("pax の path の backslash は error", () => {
-    expectError([x(paxRecord("path", "package/a" + BS + "b")), z]);
+    expectError([okPkg, x(paxRecord("path", "package/a" + BS + "b")), z]);
   });
   it("pax の長さが数字でない記録は error", () => {
-    expectError([x("zz path=package/a" + String.fromCharCode(10)), okPkg]);
+    expectError([okPkg, x("zz path=package/a" + String.fromCharCode(10)), z]);
   });
 });
 

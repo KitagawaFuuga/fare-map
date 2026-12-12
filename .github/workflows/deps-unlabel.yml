@@ -3,7 +3,9 @@ name: Deps unlabel
 # Dependabot の PR の先頭が変わったら、夜の確認（deps-check.yml）が付けた ready-to-merge をすぐ外す。
 # 判定した SHA と違う中身に「merge してよい」が残る時間を短くするため（docs/superpowers/specs/2026-12-05-dependabot-check-design.md の「古い先頭の扱い」）。
 #
-# pull_request_target を使うが、PR の木は checkout しない。外部の action も使わない。
+# pull_request で動かす。pull_request_target は公開リポジトリでは GitHub の既定の方針で止められ、
+# 起動時に落ちていた（2026-12-02 から。docs/decisions/0014）。
+# PR の木は checkout しない。外部の action も使わない。
 # PR のタイトルやブランチ名は run: に埋め込まず、番号だけを env で渡す。
 #
 # Dependabot が起こしたワークフローの GITHUB_TOKEN は既定で読み取りだけだが、
@@ -11,7 +13,7 @@ name: Deps unlabel
 #   https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions
 #   「You can use the permissions key in your workflow to increase the access for the token.」
 on:
-  pull_request_target:
+  pull_request:
     types: [synchronize, reopened, edited]
 
 permissions:
@@ -20,8 +22,10 @@ permissions:
 jobs:
   unlabel:
     # edited はタイトル・本文の変更でも来るので、base が変わったときだけ扱う
+    # pull_request はフォークの PR でも起きるので、このリポジトリのブランチの PR に限る
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (github.event.action != 'edited' || github.event.changes.base != null)
     runs-on: ubuntu-latest
     timeout-minutes: 5

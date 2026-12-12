@@ -28,7 +28,7 @@ Dependabot の更新 PR を、ユーザーが1件ずつ中身を確かめてか�
 
 AI が決めたこと（独立した3回のレビューを踏まえた）:
 
-- 信頼の分け方: `pull_request` の確認はシークレットなし。夜のジョブは npm を動かさず、PR の木も checkout しない。`pull_request_target` はラベルを外すだけに使う
+- 信頼の分け方: `pull_request` の確認はシークレットなし。夜のジョブは npm を動かさず、PR の木も checkout しない。`pull_request_target` はラベルを外すだけに使う（0014 で `pull_request` に変えた）
 - セキュリティの確認はすべて固定のスクリプトで行う。AI が書くのは2〜3文だけで、無害化してコードブロックに入れ、別の AI が読み直す
 - merge は `--match-head-commit` のときだけ
 - どこでも fail closed（読めない・確かめられないときは人に回す）

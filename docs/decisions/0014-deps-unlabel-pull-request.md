@@ -23,9 +23,12 @@ GitHub は公開リポジトリの `pull_request_target` を既定の方針で�
 案A。
 
 - フォークの PR でも起きるので、`if` で Dependabot が作ったこのリポジトリのブランチの PR に限る
-- `pull_request` は PR のマージ用の commit のワークフローを使うが、Dependabot の PR がこのファイルを変えることはない。PR の木は checkout せず、外部の action も使わない
+- `pull_request` は PR のマージ用の commit のワークフローを使う。このファイルは外部の action を使わないので Dependabot の更新対象にならない。人の push なら変えられるが、書き込み権限が要り、その PR は夜の確認で人に回る
+- PR の木は checkout しない
 
 ## 結果
 
 - `pull_request` で Dependabot の実行のトークンが本当に書き込めるかは、マージ後の最初の Dependabot の push で確かめる
 - 確かめられないうちは、`--match-head-commit` が古い先頭の merge を止める（#73 で実際に止めた）
+- main と競合している PR では `pull_request` が動かない（マージ用の commit が作れない）。そのときは夜の確認と `--match-head-commit` に頼る
+- 設計書と計画（`docs/superpowers/`）の `pull_request_target` の記述は、当時の記録として残す

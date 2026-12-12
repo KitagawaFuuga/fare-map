@@ -18,7 +18,8 @@
 変数 `AUTOMATION_DEPS_ENABLED` が `true` のときだけ動く（既定は止めてある。下の「止め方」）。設計は `docs/superpowers/specs/2026-12-05-dependabot-check-design.md`、決定は [0013](decisions/0013-dependabot-check.md)。
 
 - 確認は PR ごとに、シークレットの無い場所で行う。夜のジョブは npm を動かさず、PR の木も checkout しない（lockfile とワークフローは `git show` で読むだけ）
-- 合否は固定のスクリプトが決める。AI が書くのは資料の2〜3文だけで、無害化してコードブロックに入れ、別の AI が読み直す
+- 合否は固定のスクリプトが決める。AI が書くのは資料の2〜3文だけで、無害化してコードブロックに入れ、別の AI が読み直す。載せなかったときは、読み直しで止まった・読み直しが済まなかった・作れなかったのどれかを1行で書く
+- 判定の表は、落ちた行だけを出し、合格の行は折りたたむ。公開した人が変わったときは前後の名前を書く。lockfile の別の場所に入った同じ部品・同じ版は1行にまとめる
 - merge は資料に載せる `gh pr merge <N> --merge --admin --match-head-commit <sha>` で行う。承認1件が必須なので所有者は `--admin` で merge する。判定した先頭に固定できるのはこのコマンドを使ったときだけで、画面の merge ボタンでは固定されない
 - 画面の写真（`auto-screens.yml`）は Dependabot の PR でも撮る。このワークフローはシークレットも書き込み権限も使わない（`npm ci`・Playwright・`upload-artifact` だけ）ので、Dependabot の `pull_request` の読み取りだけのトークンで足りる
 

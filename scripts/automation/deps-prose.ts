@@ -27,16 +27,38 @@ function hasOnlyKeys(v: Record<string, unknown>, keys: string[]): boolean {
   return Object.keys(v).every((k) => keys.includes(k));
 }
 
-export function proseOrNull(prose: unknown, review: unknown): string | null {
+function writtenSummary(prose: unknown): string | null {
   if (!isRecord(prose) || !hasOnlyKeys(prose, ["summary"])) return null;
   if (typeof prose.summary !== "string" || prose.summary.trim() === "")
     return null;
-  if (!isRecord(review) || !hasOnlyKeys(review, ["consistent", "overclaims"]))
-    return null;
-  if (review.consistent !== true) return null;
-  const { overclaims } = review;
-  if (!Array.isArray(overclaims) || overclaims.length > 0) return null;
   return prose.summary;
+}
+
+// 確認役の出力が形どおりでなければ "invalid"（動かなかった・壊れた）。形どおりなら通したか止めたか
+function reviewOutcome(review: unknown): "ok" | "rejected" | "invalid" {
+  if (!isRecord(review) || !hasOnlyKeys(review, ["consistent", "overclaims"]))
+    return "invalid";
+  const { consistent, overclaims } = review;
+  if (typeof consistent !== "boolean" || !Array.isArray(overclaims))
+    return "invalid";
+  return consistent && overclaims.length === 0 ? "ok" : "rejected";
+}
+
+export function proseOrNull(prose: unknown, review: unknown): string | null {
+  const summary = writtenSummary(prose);
+  if (summary === null || reviewOutcome(review) !== "ok") return null;
+  return summary;
+}
+
+// 載せなかった理由。資料に事実どおり1行で書くため、確認役が止めたのか動けなかったのかを分ける
+export function proseDropReason(
+  prose: unknown,
+  review: unknown,
+): "rejected" | "unreviewed" | "missing" | null {
+  if (writtenSummary(prose) === null) return "missing";
+  const outcome = reviewOutcome(review);
+  if (outcome === "ok") return null;
+  return outcome === "rejected" ? "rejected" : "unreviewed";
 }
 
 function main(): void {

@@ -24,7 +24,7 @@ import { highAdvisories } from "./deps-advisories.ts";
 import type { Pkg } from "./deps-advisories.ts";
 import { changedActions, checkActionCommit } from "./deps-actions.ts";
 import type { ActionChange } from "./deps-actions.ts";
-import { proseOrNull } from "./deps-prose.ts";
+import { proseDropReason, proseOrNull } from "./deps-prose.ts";
 import {
   EXPECTED_CHECKS,
   checkRunsState,
@@ -374,6 +374,7 @@ export function commentBody(
   return renderComment(v, {
     pr: opts.pr,
     prose: proseOrNull(prose, review),
+    proseDropped: proseDropReason(prose, review),
     usage: usageOf([...new Set(names)], opts.files),
     screensUrl: opts.screensUrl,
   });

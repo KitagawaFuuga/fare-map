@@ -385,7 +385,38 @@ describe("commentBody", () => {
     expect(
       commentBody(v, prose, { consistent: false, overclaims: [] }, opts),
     ).not.toContain("eslint を上げる更新です。");
-    expect(commentBody(v, null, null, opts)).not.toContain("AI の説明");
+    expect(commentBody(v, null, null, opts)).not.toContain("### AI の説明");
+  });
+
+  it("AI の文を載せないときは、確認役が止めた・確認が済まなかった・文が無かったのどれかを1行で書く", () => {
+    const v = JSON.parse(JSON.stringify(verdictOf())) as unknown;
+    const opts = { pr: 79, files: {}, screensUrl: null };
+    const REJECTED =
+      "AI の説明は、確認役の AI が判定の表と食い違う・言い過ぎていると見たので載せていません。";
+    const UNREVIEWED =
+      "AI の説明は、確認役の AI の確認が済まなかったので載せていません。";
+    const MISSING = "AI の説明は作れなかったので、表だけを載せています。";
+    const ALL = [REJECTED, UNREVIEWED, MISSING];
+    const only = (body: string, line: string | null) => {
+      for (const l of ALL) {
+        if (l === line) expect(body).toContain(l);
+        else expect(body).not.toContain(l);
+      }
+    };
+    only(
+      commentBody(v, prose, { consistent: false, overclaims: [] }, opts),
+      REJECTED,
+    );
+    only(
+      commentBody(v, prose, { consistent: true, overclaims: ["安全"] }, opts),
+      REJECTED,
+    );
+    // 確認役が動かなかった・出力が壊れているときは、止めたとは書かない
+    only(commentBody(v, prose, null, opts), UNREVIEWED);
+    only(commentBody(v, prose, { consistent: "yes" }, opts), UNREVIEWED);
+    only(commentBody(v, null, null, opts), MISSING);
+    only(commentBody(v, { summary: " " }, review, opts), MISSING);
+    only(commentBody(v, prose, review, opts), null);
   });
 
   it("使っているファイルを files から探して載せる", () => {

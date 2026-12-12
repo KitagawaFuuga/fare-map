@@ -319,12 +319,15 @@ jobs:
           [[ "$PR" =~ ^[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "PR か SHA の形が不正"; exit 1; }
           prose=-
           review=-
-          # ファイルを読めないまま出したレビューの承認は信用しない
-          denied=$(node --no-warnings scripts/automation/usage-summary.ts --file-read-denials "$REVIEW_EXEC")
-          if [ -n "$PROSE" ] && [ -n "$REVIEW" ] && [ "$denied" = "0" ]; then
+          # 書き手の文は確認役の承認が無ければ載らない（proseOrNull）。渡すのは、載せない理由を事実どおり書くため
+          if [ -n "$PROSE" ]; then
             printf '%s' "$PROSE" > "$RUNNER_TEMP/prose.json"
-            printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
             prose="$RUNNER_TEMP/prose.json"
+          fi
+          # ファイルを読めないまま出したレビューの承認は信用しない（確認が済まなかった扱いになる）
+          denied=$(node --no-warnings scripts/automation/usage-summary.ts --file-read-denials "$REVIEW_EXEC")
+          if [ -n "$REVIEW" ] && [ "$denied" = "0" ]; then
+            printf '%s' "$REVIEW" > "$RUNNER_TEMP/review.json"
             review="$RUNNER_TEMP/review.json"
           fi
           node --no-warnings scripts/automation/deps-check.ts render --verdict "$RUNNER_TEMP/verdict.json" \

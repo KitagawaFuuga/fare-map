@@ -199,8 +199,12 @@ function publisherLabel(p: Publisher): string {
 }
 
 function publisherChange(a: Publisher, b: Publisher): string {
-  if (a.name === b.name && PUBLISHER_RE.test(b.name)) {
-    return `\`${b.name}\`（trusted publishing の設定が変わった）`;
+  // 名前が同じで違うなら、trusted publishing の id だけが変わった
+  if (a.name === b.name) {
+    const name = PUBLISHER_RE.test(b.name)
+      ? `\`${b.name}\``
+      : "名前の形が合わない";
+    return `${name}（trusted publishing の設定が変わった）`;
   }
   return `${publisherLabel(a)} → ${publisherLabel(b)}`;
 }
@@ -376,13 +380,18 @@ export function decide(input: {
   now: Date;
   registryKeysOk: boolean | "unknown";
 }): DepsVerdict {
-  // 同じ部品・同じ版が lockfile の別の場所に入っていると、同じ行が並ぶので1つにする
+  // 同じ部品・同じ版が lockfile の別の場所に入っていると、同じ行が並ぶので1つにする。
+  // 形の合わない名前は元の名前を出せず見分けられないので、数が分かるようにまとめない
+  let unnamed = 0;
   const rows = uniqueBy(
     [
       ...input.npm.flatMap((f) => npmRows(f, input.now)),
       ...input.actions.flatMap((f) => actionRows(f)),
     ],
-    (r) => JSON.stringify([r.subject, r.check, r.ok, r.detail]),
+    (r) =>
+      r.subject === UNNAMED
+        ? `unnamed:${unnamed++}`
+        : JSON.stringify([r.subject, r.check, r.ok, r.detail]),
   );
   // 鍵が差し替わった・確かめられないときは署名の確認そのものを信用できないので、どの PR も通さない
   if (input.registryKeysOk === false || input.registryKeysOk === "unknown") {
@@ -517,7 +526,7 @@ export function renderComment(
     pr: number;
     prose: string | null;
     // prose が null のとき、なぜ載せないかを1行で書くため。省けば何も書かない
-    proseDropped?: "rejected" | "missing" | null;
+    proseDropped?: "rejected" | "unreviewed" | "missing" | null;
     usage: Record<string, string[]>;
     screensUrl: string | null;
   },
@@ -569,6 +578,11 @@ export function renderComment(
   } else if (opts.proseDropped === "rejected") {
     out.push(
       "AI の説明は、確認役の AI が判定の表と食い違う・言い過ぎていると見たので載せていません。",
+      "",
+    );
+  } else if (opts.proseDropped === "unreviewed") {
+    out.push(
+      "AI の説明は、確認役の AI の確認が済まなかったので載せていません。",
       "",
     );
   } else if (opts.proseDropped === "missing") {

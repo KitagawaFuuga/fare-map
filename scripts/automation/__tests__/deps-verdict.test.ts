@@ -957,7 +957,34 @@ describe("実際の PR で見つけた読みにくさ", () => {
       );
       expect(r?.ok).toBe(false);
       expect(r?.detail).toBe("`alice` → 名前の形が合わない");
+      // 前の版の側が不正でも、同じ不正な名前どうしでも、元の文字列は出さない
+      expect(
+        publisherRow(
+          { name: bad, trustedPublisherId: null },
+          { name: "alice", trustedPublisherId: null },
+        )?.detail,
+      ).toBe("名前の形が合わない → `alice`");
+      expect(
+        publisherRow(
+          { name: bad, trustedPublisherId: null },
+          { name: bad, trustedPublisherId: "gh:1" },
+        )?.detail,
+      ).toBe("名前の形が合わない（trusted publishing の設定が変わった）");
     }
+  });
+
+  it("形の合わない名前の部品が複数あれば、まとめずにその数だけ行を出す", () => {
+    const bad = (name: string): NpmFacts => {
+      const f = npm("foo");
+      return {
+        ...f,
+        change: { ...f.change, name, path: `node_modules/${name}` },
+      };
+    };
+    const v = decideNpm([bad("A B"), bad("C D")]);
+    expect(
+      v.rows.filter((r) => r.subject === "(形の合わない名前)"),
+    ).toHaveLength(2);
   });
 
   it("同じ名前・同じ前後の版が別の場所に入っていても、部品・判定・理由は1回だけ出す", () => {

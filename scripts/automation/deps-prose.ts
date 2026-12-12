@@ -39,6 +39,20 @@ export function proseOrNull(prose: unknown, review: unknown): string | null {
   return prose.summary;
 }
 
+// 載せなかった理由。書き手の文が形どおりにあったのに載せないなら、確認役が止めた（出力が無い・壊れているも含む）
+export function proseDropReason(
+  prose: unknown,
+  review: unknown,
+): "rejected" | "missing" | null {
+  if (proseOrNull(prose, review) !== null) return null;
+  const written =
+    isRecord(prose) &&
+    hasOnlyKeys(prose, ["summary"]) &&
+    typeof prose.summary === "string" &&
+    prose.summary.trim() !== "";
+  return written ? "rejected" : "missing";
+}
+
 function main(): void {
   const which = process.argv[2];
   if (which === "--print-prose-schema") {

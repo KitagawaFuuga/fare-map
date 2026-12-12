@@ -9,7 +9,7 @@ import {
   bumpKind,
 } from "./deps-lockfile.ts";
 import type { Change } from "./deps-lockfile.ts";
-import type { VersionInfo } from "./deps-registry.ts";
+import type { Publisher, VersionInfo } from "./deps-registry.ts";
 import type { InstallHooks } from "./deps-tarball.ts";
 import type { ActionChange } from "./deps-actions.ts";
 
@@ -71,6 +71,7 @@ const SCREENS_URL_RE =
 const USAGE_PATH_RE = /^[A-Za-z0-9_./@()[\]+-]+$/;
 const USAGE_DIR_RE = /^(app|components|hooks|lib|scripts)\/.*\.tsx?$/;
 const MAX_USAGE_FILES = 20;
+const PUBLISHER_RE = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,49}$/;
 
 const CHECK_AGE = "公開から14日";
 const CHECK_PUBLISHER = "公開した人が同じ";
@@ -188,6 +189,22 @@ function hooksIncreased(from: InstallHooks, to: InstallHooks): boolean {
   return to.scripts.some((s) => !from.scripts.includes(s));
 }
 
+// 名前は registry から来るので、形を確かめたものだけ code span で出す。
+// trusted publishing の名前は「GitHub Actions」のように空白を含む
+function publisherLabel(p: Publisher): string {
+  if (!PUBLISHER_RE.test(p.name)) return "名前の形が合わない";
+  return p.trustedPublisherId === null
+    ? `\`${p.name}\``
+    : `\`${p.name}\`（trusted publishing）`;
+}
+
+function publisherChange(a: Publisher, b: Publisher): string {
+  if (a.name === b.name && PUBLISHER_RE.test(b.name)) {
+    return `\`${b.name}\`（trusted publishing の設定が変わった）`;
+  }
+  return `${publisherLabel(a)} → ${publisherLabel(b)}`;
+}
+
 function npmRows(f: NpmFacts, now: Date): Row[] {
   const { change } = f;
   const subject = validSubject(change.name, change.to.version);
@@ -231,7 +248,9 @@ function npmRows(f: NpmFacts, now: Date): Row[] {
     const b = f.toInfo.publisher;
     const same =
       a.name === b.name && a.trustedPublisherId === b.trustedPublisherId;
-    rows.push(row(CHECK_PUBLISHER, same, same ? "同じ" : "違う"));
+    rows.push(
+      row(CHECK_PUBLISHER, same, same ? "同じ" : publisherChange(a, b)),
+    );
   }
 
   // registry の署名
@@ -334,6 +353,16 @@ function packageLine(f: NpmFacts): PackageLine {
   };
 }
 
+function uniqueBy<T>(items: T[], key: (t: T) => string): T[] {
+  const seen = new Set<string>();
+  return items.filter((t) => {
+    const k = key(t);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 function rowReason(r: Row, subject: string): string {
   return `${subject}: ${r.check}（${r.detail}）`;
 }
@@ -347,10 +376,14 @@ export function decide(input: {
   now: Date;
   registryKeysOk: boolean | "unknown";
 }): DepsVerdict {
-  const rows = [
-    ...input.npm.flatMap((f) => npmRows(f, input.now)),
-    ...input.actions.flatMap((f) => actionRows(f)),
-  ];
+  // 同じ部品・同じ版が lockfile の別の場所に入っていると、同じ行が並ぶので1つにする
+  const rows = uniqueBy(
+    [
+      ...input.npm.flatMap((f) => npmRows(f, input.now)),
+      ...input.actions.flatMap((f) => actionRows(f)),
+    ],
+    (r) => JSON.stringify([r.subject, r.check, r.ok, r.detail]),
+  );
   // 鍵が差し替わった・確かめられないときは署名の確認そのものを信用できないので、どの PR も通さない
   if (input.registryKeysOk === false || input.registryKeysOk === "unknown") {
     rows.push({
@@ -399,7 +432,9 @@ export function decide(input: {
     pass,
     rows,
     reasons,
-    packages: input.npm.map(packageLine),
+    packages: uniqueBy(input.npm.map(packageLine), (p) =>
+      JSON.stringify([p.name, p.from, p.to, p.dev]),
+    ),
     actions: input.actions.map((a) => a.change),
     checks: input.checks,
   };
@@ -481,6 +516,8 @@ export function renderComment(
   opts: {
     pr: number;
     prose: string | null;
+    // prose が null のとき、なぜ載せないかを1行で書くため。省けば何も書かない
+    proseDropped?: "rejected" | "missing" | null;
     usage: Record<string, string[]>;
     screensUrl: string | null;
   },
@@ -529,6 +566,13 @@ export function renderComment(
     );
     const fence = "`".repeat(Math.max(3, longest + 1));
     out.push("### AI の説明", "", fence, prose, fence, "");
+  } else if (opts.proseDropped === "rejected") {
+    out.push(
+      "AI の説明は、確認役の AI が判定の表と食い違う・言い過ぎていると見たので載せていません。",
+      "",
+    );
+  } else if (opts.proseDropped === "missing") {
+    out.push("AI の説明は作れなかったので、表だけを載せています。", "");
   }
 
   out.push("### 部品", "");
@@ -560,18 +604,33 @@ export function renderComment(
     out.push("");
   }
 
-  out.push(
-    "### 判定",
-    "",
+  const table = (rows: Row[]): string[] => [
     "| 対象 | 確認 | 結果 | 詳細 |",
     "| --- | --- | --- | --- |",
-  );
-  for (const r of v.rows) {
-    out.push(
-      `| ${subjectCell(r.subject)} | ${r.check} | ${r.ok ? "合格" : "不合格"} | ${r.detail} |`,
-    );
+    ...rows.map(
+      (r) =>
+        `| ${subjectCell(r.subject)} | ${r.check} | ${r.ok ? "合格" : "不合格"} | ${r.detail} |`,
+    ),
+  ];
+  const failedRows = v.rows.filter((r) => !r.ok);
+  const okRows = v.rows.filter((r) => r.ok);
+  out.push("### 判定", "");
+  if (failedRows.length === 0) out.push(...table(v.rows), "");
+  else {
+    // 部品が多いと合格の行で埋もれるので、落ちた行だけ見せて合格の行は畳む
+    out.push(...table(failedRows), "");
+    if (okRows.length > 0) {
+      out.push(
+        "<details>",
+        `<summary>合格した確認（${okRows.length}件）</summary>`,
+        "",
+        ...table(okRows),
+        "",
+        "</details>",
+        "",
+      );
+    }
   }
-  out.push("");
   out.push(
     v.checks.ok
       ? "挙動を見る CI（test・e2e・e2e-webkit・lighthouse）は通っています。"

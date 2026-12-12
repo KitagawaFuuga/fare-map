@@ -385,7 +385,32 @@ describe("commentBody", () => {
     expect(
       commentBody(v, prose, { consistent: false, overclaims: [] }, opts),
     ).not.toContain("eslint を上げる更新です。");
-    expect(commentBody(v, null, null, opts)).not.toContain("AI の説明");
+    expect(commentBody(v, null, null, opts)).not.toContain("### AI の説明");
+  });
+
+  it("AI の文を載せないときは、確認役が止めたのか、文が無かったのかを1行で書く", () => {
+    const v = JSON.parse(JSON.stringify(verdictOf())) as unknown;
+    const opts = { pr: 79, files: {}, screensUrl: null };
+    const REJECTED =
+      "AI の説明は、確認役の AI が判定の表と食い違う・言い過ぎていると見たので載せていません。";
+    const MISSING = "AI の説明は作れなかったので、表だけを載せています。";
+    const rejected = commentBody(
+      v,
+      prose,
+      { consistent: false, overclaims: [] },
+      opts,
+    );
+    expect(rejected).toContain(REJECTED);
+    expect(rejected).not.toContain(MISSING);
+    // 確認役の出力が無い・壊れているときも、書き手の文は載せず「止めた」側に数える
+    expect(commentBody(v, prose, null, opts)).toContain(REJECTED);
+    const missing = commentBody(v, null, null, opts);
+    expect(missing).toContain(MISSING);
+    expect(missing).not.toContain(REJECTED);
+    // 載せたときはどちらの行も出さない
+    const shown = commentBody(v, prose, review, opts);
+    expect(shown).not.toContain(REJECTED);
+    expect(shown).not.toContain(MISSING);
   });
 
   it("使っているファイルを files から探して載せる", () => {

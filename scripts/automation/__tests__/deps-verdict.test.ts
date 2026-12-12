@@ -904,3 +904,111 @@ describe("final fix round", () => {
     expect(bad).not.toContain("x`y");
   });
 });
+
+describe("実際の PR で見つけた読みにくさ", () => {
+  const opts = { pr: 42, prose: null, usage: {}, screensUrl: null };
+  const publisherRow = (
+    from: { name: string; trustedPublisherId: string | null },
+    to: { name: string; trustedPublisherId: string | null },
+  ) =>
+    rowOf(
+      decideNpm([
+        npm("foo", {
+          fromInfo: info({ publisher: from }),
+          toInfo: info({ publisher: to }),
+        }),
+      ]),
+      "公開した人が同じ",
+    );
+
+  it("公開した人が違えば、前後の名前を code span で書き、trusted publishing ならそう添える", () => {
+    expect(
+      publisherRow(
+        { name: "paulirish", trustedPublisherId: null },
+        { name: "hoten", trustedPublisherId: null },
+      )?.detail,
+    ).toBe("`paulirish` → `hoten`");
+    expect(
+      publisherRow(
+        { name: "longlho", trustedPublisherId: null },
+        { name: "GitHub Actions", trustedPublisherId: "gh:1" },
+      )?.detail,
+    ).toBe("`longlho` → `GitHub Actions`（trusted publishing）");
+    expect(
+      publisherRow(
+        { name: "GitHub Actions", trustedPublisherId: "gh:1" },
+        { name: "GitHub Actions", trustedPublisherId: "gh:2" },
+      )?.detail,
+    ).toBe("`GitHub Actions`（trusted publishing の設定が変わった）");
+    // 同じなら従来どおり
+    expect(
+      publisherRow(
+        { name: "alice", trustedPublisherId: null },
+        { name: "alice", trustedPublisherId: null },
+      )?.detail,
+    ).toBe("同じ");
+  });
+
+  it("名前の形が合わなければ元の文字列を出さない", () => {
+    for (const bad of ["x`y", "@everyone", "a|b", "a\nb", "", "a".repeat(80)]) {
+      const r = publisherRow(
+        { name: "alice", trustedPublisherId: null },
+        { name: bad, trustedPublisherId: null },
+      );
+      expect(r?.ok).toBe(false);
+      expect(r?.detail).toBe("`alice` → 名前の形が合わない");
+    }
+  });
+
+  it("同じ名前・同じ前後の版が別の場所に入っていても、部品・判定・理由は1回だけ出す", () => {
+    const twin = (path: string): NpmFacts => {
+      const f = npm("yargs", { toInfo: info({ signatureOk: false }) });
+      return { ...f, change: { ...f.change, path } };
+    };
+    const v = decideNpm([
+      twin("node_modules/yargs"),
+      twin("node_modules/x/node_modules/yargs"),
+    ]);
+    expect(v.packages).toHaveLength(1);
+    expect(v.rows.filter((r) => r.check === "registry の署名")).toHaveLength(1);
+    expect(v.reasons).toHaveLength(1);
+  });
+
+  it("版が違えば別の部品として残す", () => {
+    const f = npm("yargs");
+    const other: NpmFacts = {
+      ...f,
+      change: {
+        path: "node_modules/x/node_modules/yargs",
+        name: "yargs",
+        from: entry("yargs", "2.0.0"),
+        to: entry("yargs", "2.0.1"),
+      },
+    };
+    expect(decideNpm([f, other]).packages).toHaveLength(2);
+  });
+
+  it("不合格のときは、判定の表に落ちた行だけを出し、合格の行は折りたたむ", () => {
+    const v = decideNpm([
+      npm("foo", { toInfo: info({ signatureOk: false }) }),
+      npm("bar"),
+    ]);
+    const out = renderComment(v, opts);
+    const head = out.slice(out.indexOf("### 判定"), out.indexOf("<details>"));
+    expect(head).toContain("| `foo@1.0.1` | registry の署名 | 不合格 |");
+    expect(head).not.toContain("| 合格 |");
+    expect(head).not.toContain("`bar@1.0.1`");
+    const okCount = v.rows.filter((r) => r.ok).length;
+    expect(out).toContain(
+      `<details>\n<summary>合格した確認（${okCount}件）</summary>\n\n| 対象 | 確認 | 結果 | 詳細 |`,
+    );
+    expect(out).toContain("| `bar@1.0.1` | registry の署名 | 合格 |");
+    expect(out).toMatch(/\| 合格 \| [^\n]*\|\n\n<\/details>/);
+  });
+
+  it("合格のときは折りたたまず、表を全部出す", () => {
+    const out = renderComment(decideNpm([npm("foo")]), opts);
+    expect(out).not.toContain("<details>");
+    expect(out).toContain("| `foo@1.0.1` | registry の署名 | 合格 |");
+  });
+});

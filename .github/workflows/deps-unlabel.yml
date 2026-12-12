@@ -1,0 +1,48 @@
+name: Deps unlabel
+
+# Dependabot の PR の先頭が変わったら、夜の確認（deps-check.yml）が付けた ready-to-merge をすぐ外す。
+# 判定した SHA と違う中身に「merge してよい」が残る時間を短くするため（docs/superpowers/specs/2026-12-05-dependabot-check-design.md の「古い先頭の扱い」）。
+#
+# pull_request_target を使うが、PR の木は checkout しない。外部の action も使わない。
+# PR のタイトルやブランチ名は run: に埋め込まず、番号だけを env で渡す。
+#
+# Dependabot が起こしたワークフローの GITHUB_TOKEN は既定で読み取りだけだが、
+# permissions で広げられる（2026-12-05 に確認）:
+#   https://docs.github.com/en/code-security/dependabot/troubleshooting-dependabot/troubleshooting-dependabot-on-github-actions
+#   「You can use the permissions key in your workflow to increase the access for the token.」
+on:
+  pull_request_target:
+    types: [synchronize, reopened, edited]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  unlabel:
+    # edited はタイトル・本文の変更でも来るので、base が変わったときだけ扱う
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # deps-check.yml の check ジョブと同じグループで直列にする。
+    # ジョブに置くので、if で飛ばすイベント（タイトル・本文の edited）はグループに入らず、待っている実行を取り消さない
+    concurrency:
+      group: deps-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Remove ready-to-merge
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$PR" =~ ^[0-9]+$ ]] || { echo "PR 番号の形が違う"; exit 1; }
+          # ラベルが付いていない（404）ときだけ許す。権限の不足などは落として見えるようにする
+          if ! out=$(gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/ready-to-merge" 2>&1); then
+            if grep -q "HTTP 404" <<<"$out"; then
+              echo "ready-to-merge は付いていない"
+            else
+              echo "$out"
+              exit 1
+            fi
+          fi

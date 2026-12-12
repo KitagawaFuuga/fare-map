@@ -9,7 +9,30 @@
 |---|---|---|
 | 土曜 22:00（JST） | `auto-patrol.yml` | 観点を1つ選び（7つを週ごとに順番）、根拠と出典のある問題を最大3件 Issue にする |
 | 毎日 03:30（JST） | `auto-fix.yml` | Issue を1件選んで直し、draft の PR を出し、別の AI がレビューする。重要な指摘が無く必須チェックが通れば `ready-to-merge` |
+| 毎日 05:00（JST） | `deps-check.yml` | Dependabot の PR を確かめ、資料（コメント1件）を付ける。通れば `ready-to-merge`、引っかかれば `needs-human`。1晩に最大5件、古い順（残りは実行の要約欄の「見送り」に載る） |
+| PR の先頭が変わったとき | `deps-unlabel.yml` | Dependabot の PR に push があったら `ready-to-merge` を外す（PR の木は checkout せず、ラベルを外すだけ） |
 | 毎月1日 | `dora.yml` | AI の PR の merge 率を、種類ごとに集計する |
+
+### Dependabot の PR の確認
+
+変数 `AUTOMATION_DEPS_ENABLED` が `true` のときだけ動く（既定は止めてある。下の「止め方」）。設計は `docs/superpowers/specs/2026-12-05-dependabot-check-design.md`、決定は [0013](decisions/0013-dependabot-check.md)。
+
+- 確認は PR ごとに、シークレットの無い場所で行う。夜のジョブは npm を動かさず、PR の木も checkout しない（lockfile とワークフローは `git show` で読むだけ）
+- 合否は固定のスクリプトが決める。AI が書くのは資料の2〜3文だけで、無害化してコードブロックに入れ、別の AI が読み直す
+- merge は資料に載せる `gh pr merge <N> --merge --admin --match-head-commit <sha>` で行う。承認1件が必須なので所有者は `--admin` で merge する。判定した先頭に固定できるのはこのコマンドを使ったときだけで、画面の merge ボタンでは固定されない
+- 画面の写真（`auto-screens.yml`）は Dependabot の PR でも撮る。このワークフローはシークレットも書き込み権限も使わない（`npm ci`・Playwright・`upload-artifact` だけ）ので、Dependabot の `pull_request` の読み取りだけのトークンで足りる
+
+残るリスク:
+
+- `contents: write` のトークンを持つ者が、contents API で Dependabot に見えるコミット（author が `dependabot[bot]`、committer が `web-flow`、verified）を作れる。この設計の想定の外
+- 同梱（`inBundle`）の lockfile の項目には resolved と integrity が無いので、それを含むまとめた PR は必ず人に回る。過去の #25 では 53 件中 9 件（17%）が人に回り、多くはこれが理由
+- Actions の確認は、部品の中で使う別の部品と Docker イメージは見ない
+- Actions のコミットの古さは、コミット自身が名乗る日付で測る
+- push の後、`deps-unlabel.yml` が動くまでは、古い先頭に `ready-to-merge` が残りうる。`--match-head-commit` があるので、別の先頭を merge することはない
+- 1晩に確かめるのは最大5件（古い順）。残りは見送りとして実行の要約欄にだけ載り、資料（コメント）には載らない。その夜は `ready-to-merge` が外れたままになる
+- 資料のコメントは画面の写真の実行にリンクしない。画面に関わる更新は、人が PR の checks から `auto-screens` を開いて見る
+- 来歴（provenance）の署名の中身は確かめていない。資料のリポジトリはすべて「名乗っているリポジトリ（未確認）」で、来歴は有無だけを書く
+- list ジョブで App のトークンを作れなかった夜は、古い `ready-to-merge` を外せない。次に成功する夜まで残る（`--match-head-commit` で別の先頭は merge されない）
 
 ## 誰が何を書き込むか
 
@@ -20,6 +43,8 @@
 | PR の CI（`ci.yml`）・`auto-screens.yml` | AI が書いたコードのテスト（必須チェック）と、変更前後のスクリーンショット | シークレットなし。キャッシュも PR の範囲 |
 | publish・起票 | main のスクリプトだけ（`scripts/automation/`）。ブランチのコードは動かさない | GitHub App のトークン（実行ごとに1時間で切れる） |
 | pick・finalize | ラベルとコメントと、draft を外すことだけ | `github.token`（issues・pull-requests の書き込み）。draft を外す操作だけは `github.token` では権限エラーになるので、App のトークン（contents・pull-requests の書き込み。`gh pr ready` にだけ使う）で行う |
+| Dependabot の夜の確認（`deps-check.yml`） | main のスクリプトだけ。判定・資料のコメント・`ready-to-merge`/`needs-human`・CI が落ちたときの Issue。Claude は読むだけで2〜3文を書く | `github.token`（読み取りだけ）、Claude のトークン、App のトークン（pull-requests・issues の書き込み。Claude の手順のあとに作る） |
+| Dependabot の PR のラベル外し（`deps-unlabel.yml`） | `ready-to-merge` を外すだけ。checkout しない | `github.token`（pull-requests の書き込みだけ） |
 | 人 | merge | 管理者の bypass |
 
 残るリスク: 修正の Claude は、AI が書いたテストを Claude のトークンのあるジョブ（main の範囲）で動かす。
@@ -56,7 +81,7 @@
 
 ## 止め方
 
-repository variable `AUTOMATION_PATROL_ENABLED` / `AUTOMATION_FIX_ENABLED` を `false` にするか消す（`true` のときだけ動く）。
+repository variable `AUTOMATION_PATROL_ENABLED` / `AUTOMATION_FIX_ENABLED` / `AUTOMATION_DEPS_ENABLED`（Dependabot の PR の夜の確認）を `false` にするか消す（`true` のときだけ動く）。
 Actions の画面でワークフローを無効にしても止まる。
 
 ## 利用者がやること（最初に1回）
@@ -73,7 +98,7 @@ Actions の画面でワークフローを無効にしても止まる。
    - Item closed → 完了、Pull request merged → 完了、Pull request linked to issue → PR レビュー中
    - 列は 未着手／PR レビュー中／完了。merge 待ちは `ready-to-merge` で絞った表示で見る
 6. ラベルを作る: `node scripts/automation/setup-labels.ts`
-7. 変数 `AUTOMATION_PATROL_ENABLED=true`・`AUTOMATION_FIX_ENABLED=true` で動き出す。
+7. 変数 `AUTOMATION_PATROL_ENABLED=true`・`AUTOMATION_FIX_ENABLED=true`・`AUTOMATION_DEPS_ENABLED=true` で動き出す。
    最初は Actions の画面から手動で1回ずつ流して、起票・PR・レビュー・ラベルを確かめる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。

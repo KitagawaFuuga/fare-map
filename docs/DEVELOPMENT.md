@@ -72,7 +72,7 @@ docs/         このメモ、設計判断、テストの記録
 | `RATE_LIMIT_CAPACITY`、`REACHABLE_CACHE_ENTRIES` | `.env` / Container App | レート制限と結果キャッシュ。既定値は `.env.example` |
 | `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`AZURE_CREDENTIALS` | GitHub Secrets | デプロイ |
 | `CLAUDE_CODE_OAUTH_TOKEN`、`AUTOMATION_APP_CLIENT_ID`、`AUTOMATION_APP_PRIVATE_KEY` | GitHub Secrets | 自動化（Claude のサブスク、書き込み用の GitHub App） |
-| `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_PROBITY_VERIFIED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
+| `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_DEPS_ENABLED`、`AUTOMATION_PROBITY_VERIFIED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
 
 ## 参照資料
 

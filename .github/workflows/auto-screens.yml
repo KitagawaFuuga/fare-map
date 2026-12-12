@@ -1,6 +1,6 @@
 name: Auto screens
 
-# 自動修正の PR（auto/issue-<n>）で、画面の変更前（main）と変更後のスクリーンショットを撮り、成果物に置く（docs/automation.md）。
+# 自動修正の PR（auto/issue-<n>）と Dependabot の PR で、画面の変更前（main）と変更後のスクリーンショットを撮り、成果物に置く（docs/automation.md）。
 # AI が書いたコードを動かすのは、PR の範囲（キャッシュも PR の範囲）でシークレットの無いここだけにする（docs/decisions/0011）。
 # 合否は見ない。merge の必須チェックにもしない。
 on:
@@ -11,6 +11,7 @@ on:
       - "components/**"
       - "hooks/**"
       - "**/*.css"
+      - "package-lock.json"
 
 permissions:
   contents: read
@@ -21,8 +22,8 @@ defaults:
 
 jobs:
   screens:
-    # このリポジトリの自動修正のブランチだけ（fork の同じ名前のブランチでは動かさない）
-    if: startsWith(github.head_ref, 'auto/issue-') && github.event.pull_request.head.repo.full_name == github.repository
+    # このリポジトリの自動修正のブランチと Dependabot の PR だけ（fork の同じ名前のブランチでは動かさない）
+    if: (startsWith(github.head_ref, 'auto/issue-') || github.event.pull_request.user.login == 'dependabot[bot]') && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

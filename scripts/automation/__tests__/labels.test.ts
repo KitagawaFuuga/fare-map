@@ -47,10 +47,17 @@ describe("labels.json", () => {
 
 describe(".claude/automation のプロンプト", () => {
   const dir = ".claude/automation";
-  const prompts = ["research.md", "patrol.md", "fix.md", "review.md"];
+  const prompts = [
+    "research.md",
+    "patrol.md",
+    "fix.md",
+    "review.md",
+    "deps-summary.md",
+    "deps-review.md",
+  ];
   const read = (f: string) => readFileSync(`${dir}/${f}`, "utf8");
 
-  it("巡回・修正・レビューのプロンプトと調べ方がそろっている", () => {
+  it("巡回・修正・レビュー・Dependabot の説明のプロンプトと調べ方がそろっている", () => {
     expect(readdirSync(dir).sort()).toEqual([...prompts].sort());
   });
 

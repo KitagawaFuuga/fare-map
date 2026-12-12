@@ -47,3 +47,4 @@
 - [0010: merge に承認1件を要るようにする](0010-require-approval-for-merge.md)
 - [0011: 本番のイメージのビルドで Actions のキャッシュを使わない](0011-no-actions-cache-for-image.md)
 - [0012: 自動修正の中の Probity には Claude のトークンを渡さない](0012-no-token-for-probity-in-ci.md)
+- [0013: Dependabot の PR は毎晩確かめて資料を付け、落ちても AI に直させない](0013-dependabot-check.md)

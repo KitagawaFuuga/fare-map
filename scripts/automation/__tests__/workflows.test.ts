@@ -1,0 +1,183 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+// YAML のライブラリは使わず、テキストのまま読む（ワークフローの形が崩れたことだけ検出できればよい）
+const WORKFLOWS_DIR = path.join(process.cwd(), ".github", "workflows");
+
+const readWorkflow = (file: string): string =>
+  readFileSync(path.join(WORKFLOWS_DIR, file), "utf8");
+
+/** コメントだけの行を落とす */
+const withoutComments = (text: string): string =>
+  text
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("#"))
+    .join("\n");
+
+/** 先頭の列にあるキー（`on:` など）の下のブロックを返す */
+const topLevelBlock = (text: string, key: string): string => {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`${key}:`));
+  if (start === -1) return "";
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => /^\S/.test(line));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+};
+
+/** `steps:` の下を `      - ` ごとに分ける */
+const stepsOf = (text: string): string[] => {
+  const afterSteps = text.split(/^ {4}steps:\n/m)[1] ?? "";
+  return afterSteps.split(/^(?= {6}- )/m).filter((step) => step.trim() !== "");
+};
+
+/** `run:` に書かれたシェルのテキストを集める（1行書きも `|` のブロックも） */
+const runBlocks = (text: string): string[] => {
+  const lines = text.split("\n");
+  const blocks: string[] = [];
+  lines.forEach((line, i) => {
+    const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
+    if (!m) return;
+    const indent = (m[1] ?? "").length;
+    const inline = m[2] ?? "";
+    if (inline !== "|" && inline !== ">") {
+      blocks.push(inline);
+      return;
+    }
+    const body: string[] = [];
+    for (const next of lines.slice(i + 1)) {
+      if (next.trim() !== "" && next.search(/\S/) <= indent) break;
+      body.push(next);
+    }
+    blocks.push(body.join("\n"));
+  });
+  return blocks;
+};
+
+describe("tdd-evidence.yml", () => {
+  const raw = readWorkflow("tdd-evidence.yml");
+  const code = withoutComments(raw);
+  const steps = stepsOf(code);
+  const indexOfStep = (needle: string): number =>
+    steps.findIndex((step) => step.includes(needle));
+
+  it("on: の下は pull_request だけで、paths と branches の絞り込みが無い", () => {
+    const on = topLevelBlock(code, "on");
+    const events = on
+      .split("\n")
+      .map((line) => /^ {2}(\w+):/.exec(line)?.[1])
+      .filter((event): event is string => event !== undefined);
+    expect(events).toEqual(["pull_request"]);
+    expect(code).not.toMatch(/^\s+paths:/m);
+    expect(code).not.toMatch(/^\s+branches:/m);
+  });
+
+  it("permissions は contents: read だけで、write もシークレットの参照も無い", () => {
+    const permissions = topLevelBlock(code, "permissions")
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => line.trim());
+    expect(permissions).toEqual(["contents: read"]);
+    expect(code).not.toContain("write");
+    expect(code).not.toContain("secrets.");
+  });
+
+  it("同じ PR の古い実行を止める concurrency を持つ", () => {
+    const concurrency = topLevelBlock(code, "concurrency");
+    expect(concurrency).toContain(
+      "group: tdd-evidence-${{ github.event.pull_request.number }}",
+    );
+    expect(concurrency).toContain("cancel-in-progress: true");
+  });
+
+  it("job tdd-evidence は auto/ ブランチかつ同じリポジトリの PR だけで動き、別の name を持たない", () => {
+    const jobs = topLevelBlock(code, "jobs");
+    expect(jobs).toMatch(/^ {2}tdd-evidence:$/m);
+    const jobIf = /^ {4}if: (.*)$/m.exec(jobs)?.[1] ?? "";
+    expect(jobIf).toContain("startsWith(github.head_ref, 'auto/')");
+    expect(jobIf).toContain(
+      "github.event.pull_request.head.repo.full_name == github.repository",
+    );
+    expect(jobs).not.toMatch(/^ {4}name:/m);
+    expect(jobs).toMatch(/^ {4}runs-on: ubuntu-latest$/m);
+    expect(jobs).toMatch(/^ {4}timeout-minutes: 45$/m);
+  });
+
+  it("checkout は PR の head を全履歴で取り、認証情報を残さない", () => {
+    const checkout = steps[indexOfStep("actions/checkout@")] ?? "";
+    expect(checkout).toContain(
+      "ref: ${{ github.event.pull_request.head.sha }}",
+    );
+    expect(checkout).toContain("fetch-depth: 0");
+    expect(checkout).toContain("persist-credentials: false");
+  });
+
+  it("base の版のスクリプトを写して動かし、PR 側のスクリプトを直接動かさない", () => {
+    const shell = runBlocks(code).join("\n");
+    expect(shell).toContain(
+      'git show "$BASE:scripts/automation/tdd-evidence.ts"',
+    );
+    expect(shell).toContain('"$RUNNER_TEMP/tdd-evidence.ts"');
+    expect(shell).not.toContain(
+      "node --no-warnings scripts/automation/tdd-evidence.ts",
+    );
+  });
+
+  it("setup-node の手順が plan の手順より前にある", () => {
+    const setupNode = indexOfStep("actions/setup-node@");
+    const plan = indexOfStep("id: plan");
+    expect(setupNode).toBeGreaterThanOrEqual(0);
+    expect(plan).toBeGreaterThanOrEqual(0);
+    expect(setupNode).toBeLessThan(plan);
+  });
+
+  it("npm ci と chromium のインストールは plan の結果で絞り、最後に run を動かす", () => {
+    const install = steps[indexOfStep("npm ci")] ?? "";
+    expect(install).toContain("if: steps.plan.outputs.skip != 'true'");
+    const chromium = steps[indexOfStep("playwright install")] ?? "";
+    expect(chromium).toContain("if: steps.plan.outputs.e2e == 'true'");
+    expect(chromium).toContain("for i in 1 2 3");
+    const run = steps[indexOfStep('tdd-evidence.ts" run "$BASE"')] ?? "";
+    expect(run).toContain("if: steps.plan.outputs.skip != 'true'");
+    expect(indexOfStep('tdd-evidence.ts" run "$BASE"')).toBe(steps.length - 1);
+  });
+
+  it("run: のブロックに ${{ を直接書かない", () => {
+    const blocks = runBlocks(code);
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) {
+      expect(block).not.toContain("${{");
+    }
+  });
+
+  it("plan の手順は、node が何も出力しないまま 0 で終わったら失敗する", () => {
+    const plan = steps[indexOfStep("id: plan")] ?? "";
+    const node = plan.indexOf('tdd-evidence.ts" plan "$BASE"');
+    const guard = plan.indexOf(`grep -q '^skip=' "$GITHUB_OUTPUT"`);
+    expect(node).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeGreaterThan(node);
+  });
+
+  it("run の手順は、要約が書かれないまま 0 で終わったら失敗する", () => {
+    const run = steps[indexOfStep('tdd-evidence.ts" run "$BASE"')] ?? "";
+    const node = run.indexOf('tdd-evidence.ts" run "$BASE"');
+    const guard = run.indexOf(`grep -q '赤→緑の確認' "$GITHUB_STEP_SUMMARY"`);
+    expect(node).toBeGreaterThanOrEqual(0);
+    expect(guard).toBeGreaterThan(node);
+  });
+});
+
+describe(".github/workflows/ 全体", () => {
+  it("コメントの行を除いて、どのファイルにも pull_request_target が無い", () => {
+    const files = readdirSync(WORKFLOWS_DIR).filter((file) =>
+      /\.ya?ml$/.test(file),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      expect(
+        withoutComments(readWorkflow(file)),
+        `${file} に pull_request_target がある`,
+      ).not.toContain("pull_request_target");
+    }
+  });
+});

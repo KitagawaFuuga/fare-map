@@ -115,12 +115,20 @@ describe("tdd-evidence.yml", () => {
   it("base の版のスクリプトを写して動かし、PR 側のスクリプトを直接動かさない", () => {
     const shell = runBlocks(code).join("\n");
     expect(shell).toContain(
-      'git show "$BASE:scripts/automation/tdd-evidence.ts"',
+      'git show "${BASE:?}:scripts/automation/tdd-evidence.ts"',
     );
     expect(shell).toContain('"$RUNNER_TEMP/tdd-evidence.ts"');
     expect(shell).not.toContain(
       "node --no-warnings scripts/automation/tdd-evidence.ts",
     );
+  });
+
+  it("merge-base が求まらないときは、echo の中で握りつぶさず空の BASE を拒む", () => {
+    const step = steps[indexOfStep("git merge-base")] ?? "";
+    expect(step).not.toMatch(/echo[^\n]*\$\(git merge-base/);
+    expect(step).toMatch(/^\s*base=\$\(git merge-base /m);
+    expect(step).toContain('test -n "$base"');
+    expect(step).toContain('echo "BASE=$base" >> "$GITHUB_ENV"');
   });
 
   it("setup-node の手順が plan の手順より前にある", () => {
@@ -135,7 +143,9 @@ describe("tdd-evidence.yml", () => {
     const install = steps[indexOfStep("npm ci")] ?? "";
     expect(install).toContain("if: steps.plan.outputs.skip != 'true'");
     const chromium = steps[indexOfStep("playwright install")] ?? "";
-    expect(chromium).toContain("if: steps.plan.outputs.e2e == 'true'");
+    expect(chromium).toContain(
+      "if: steps.plan.outputs.skip != 'true' && steps.plan.outputs.e2e == 'true'",
+    );
     expect(chromium).toContain("for i in 1 2 3");
     const run = steps[indexOfStep('tdd-evidence.ts" run "$BASE"')] ?? "";
     expect(run).toContain("if: steps.plan.outputs.skip != 'true'");

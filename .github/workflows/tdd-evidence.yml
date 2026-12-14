@@ -34,10 +34,15 @@ jobs:
       - name: Find merge base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: echo "BASE=$(git merge-base "$BASE_SHA" HEAD)" >> "$GITHUB_ENV"
+        # echo の引数の中で書くと、merge-base が失敗しても -e で止まらず空の BASE になる。
+        # 空だと git show が index（PR 側）の版を写してしまうので、代入を別の文にして空も拒む
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          test -n "$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
       # PR のコードが動く前に、base の版のスクリプトを PR の外へ写す（PR がスクリプトを書き換えても効かない）
       - name: Copy base script
-        run: git show "$BASE:scripts/automation/tdd-evidence.ts" > "$RUNNER_TEMP/tdd-evidence.ts"
+        run: git show "${BASE:?}:scripts/automation/tdd-evidence.ts" > "$RUNNER_TEMP/tdd-evidence.ts"
       # 出力が1行も無いまま 0 で終わったら（スクリプトの入口が働かなかったら）、通ったことにせず落とす
       - name: Plan
         id: plan
@@ -49,7 +54,8 @@ jobs:
         run: npm ci
       # apt のミラーが一時的に 404 を返して落ちることがあるので、間を空けて3回まで試す（ci.yml と同じ）
       - name: Install Playwright browser
-        if: steps.plan.outputs.e2e == 'true'
+        # skip のときは npm ci もしないので、未固定の playwright を npx が取りに行かないよう両方を見る
+        if: steps.plan.outputs.skip != 'true' && steps.plan.outputs.e2e == 'true'
         run: |
           for i in 1 2 3; do
             npx playwright install --with-deps chromium && exit 0

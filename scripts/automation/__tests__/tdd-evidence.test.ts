@@ -6,6 +6,7 @@ import {
   judge,
   outcomeOf,
   parseNameStatus,
+  playwrightFilter,
   renderSummary,
   toBase,
   toHead,
@@ -304,6 +305,29 @@ describe("judge", () => {
 
   it("green が pass でも red を流していなければ通さない", () => {
     expect(judge(testsChanged, "pass", null).ok).toBe(false);
+  });
+});
+
+describe("playwrightFilter", () => {
+  // Playwright は位置引数の正規表現を絶対パスに当てる（"gi" で作る）
+  const root = process.cwd().split("\\").join("/");
+  const re = (file: string) => new RegExp(playwrightFilter(file, root), "gi");
+
+  it("リポジトリ内の絶対パスに当たる", () => {
+    expect(re("e2e/a.spec.ts").test(`${root}/e2e/a.spec.ts`)).toBe(true);
+  });
+
+  it("別のディレクトリの同名ファイルや、後ろに文字が続くパスには当たらない", () => {
+    expect(re("e2e/a.spec.ts").test(`${root}/x/e2e/a.spec.ts`)).toBe(false);
+    expect(re("e2e/a.spec.ts").test(`${root}/e2e/a.spec.tsx`)).toBe(false);
+    expect(re("e2e/a.spec.ts").test(`${root}/e2e/aXspec.ts`)).toBe(false);
+  });
+
+  it("正規表現の記号を含むパスも、そのパスだけに当たる", () => {
+    expect(re("e2e/a(b)+.spec.ts").test(`${root}/e2e/a(b)+.spec.ts`)).toBe(
+      true,
+    );
+    expect(re("e2e/a(b)+.spec.ts").test(`${root}/e2e/abb.spec.ts`)).toBe(false);
   });
 });
 

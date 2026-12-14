@@ -264,6 +264,14 @@ const NEXT = () => bin("next", "dist", "bin", "next");
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Playwright の位置引数は正規表現で、相対パスでなく絶対パスに当てられる。
+// そのため相対パスのまま ^…$ で包むと何にも当たらない。絶対パスにして完全一致にする
+// （Windows は Playwright が \ を / にした形でも当てるので、/ に揃える）
+export function playwrightFilter(file: string, root: string): string {
+  const abs = path.resolve(root, file).split(path.sep).join("/");
+  return `^${escapeRe(abs)}$`;
+}
+
 function runUnit(files: string[]): Outcome {
   return runNode([VITEST(), "run", ...files], UNIT_LIMIT * MIN);
 }
@@ -320,8 +328,7 @@ async function runE2e(files: string[]): Promise<Outcome> {
       [
         PLAYWRIGHT(),
         "test",
-        // 位置引数は正規表現なので、パスをエスケープして完全一致にする
-        ...files.map((f) => `^${escapeRe(f)}$`),
+        ...files.map((f) => playwrightFilter(f, process.cwd())),
         "--project",
         "chromium",
         "--project",

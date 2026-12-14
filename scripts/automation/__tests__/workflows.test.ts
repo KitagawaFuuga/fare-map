@@ -220,7 +220,7 @@ describe("自動修正の流れ", () => {
 
   it("finalize は tdd-evidence を名前で待ち、待つ間に job が切られない", () => {
     const block = finalize();
-    expect(block).toMatch(/^ {4}timeout-minutes: 100$/m);
+    expect(block).toMatch(/^ {4}timeout-minutes: 110$/m);
     expect(block).toContain('select(.name=="tdd-evidence")');
   });
 

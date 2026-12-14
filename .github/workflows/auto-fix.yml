@@ -103,7 +103,7 @@ jobs:
     needs: [pick, round1, round2]
     if: always() && needs.pick.outputs.issue != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 110
     permissions:
       contents: read
       issues: write
@@ -217,7 +217,7 @@ jobs:
                 [ "${n:-0}" -gt 0 ] && break
                 sleep 60
               done
-              if timeout 2400 gh pr checks "$pr" --required --watch --fail-fast; then
+              if timeout 3000 gh pr checks "$pr" --required --watch --fail-fast; then
                 # tdd-evidence（赤→緑の確認）は必須チェックに入っていないので、名前で待つ。
                 # 同じ commit に cancel の実行が残ることがあるので、pending があれば待ち、無ければ最後に終わった実行を見る
                 evidence=""
@@ -238,7 +238,7 @@ jobs:
                   to_human "赤→緑の確認（tdd-evidence）が通りませんでした（または45分で終わりませんでした）。PR の Checks の要約欄に理由があります。"
                 fi
               else
-                to_human "レビューは通りましたが、PR の CI（必須チェック）が通りませんでした（または40分で終わりませんでした）。"
+                to_human "レビューは通りましたが、PR の CI（必須チェック）が通りませんでした（または50分で終わりませんでした）。"
               fi
               ;;
             needs-human)

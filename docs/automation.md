@@ -104,13 +104,15 @@ Actions の画面でワークフローを無効にしても止まる。
    最初は Actions の画面から手動で1回ずつ流して、起票・PR・レビュー・ラベルを確かめる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。
-9. `lib/` `app/` `components/` `hooks/` などアプリ本体を変える修正も、draft の PR まで出る。ただし TDD は次の形で確かめる（[0015](decisions/0015-tdd-evidence-instead-of-probity-in-ci.md)。以前の [0012](decisions/0012-no-token-for-probity-in-ci.md) を置き換えた）。
+9. `lib/` `app/` `components/` `hooks/` `data/` `public/`（とルート直下の `.ts` `.tsx` `.js` `.mjs`）を変える修正も、draft の PR まで出る。ただし TDD は次の形で確かめる（[0015](decisions/0015-tdd-evidence-instead-of-probity-in-ci.md)。以前の [0012](decisions/0012-no-token-for-probity-in-ci.md) を置き換えた）。
    - CI の修正役ではフックを全部止める（`disableAllHooks`）。CI では環境変数の消去でトークンが消え、Probity の判定役が「Not logged in」で全部止まるため（2026-12-04、#77）。Claude のトークンは AI の近くに置かない
    - 代わりに PR の CI の `tdd-evidence`（`auto/` ブランチの PR だけ）が、足したテストを「直す前のコードで流して落ちる」「直した後のコードで流して通る」と確かめる。要約欄に判定と理由が出る
    - `auto-fix.yml` の finalize は `tdd-evidence` を最大45分待ち、`pass` のときだけ PR を ready にする。それ以外（失敗・待ちきれない・skip）は人に回る
    - 実装を変えたのにテストが無い、テストが直す前でも通る、直す前のコードがビルドできない、のどれも落ちる。理由は要約欄に書いてある
    - 手元の開発の Probity はこれまでどおり動く
 10. ruleset「main を守る」の必須チェックに `tdd-evidence` を足す（手作業。ID は [0010](decisions/0010-require-approval-for-merge.md) にある）。
+    **この PR を merge したあと、下の「merge のあとの試し」の1つめの `auto/trial` の PR で `tdd-evidence` が1回動いてから**行う（「Add checks」には、最近動いたチェックの名前しか出ないことが多いため）。
+    それまでも、finalize が `tdd-evidence` を名前で待つので、守りが空くわけではない。
     GitHub の Settings → Rules → Rulesets →「main を守る」→ Require status checks to pass → Add checks で `tdd-evidence` を選んで保存する。
     人の PR や Dependabot の PR では skip されるので、止まらない。入ったかは次で確かめる:
     `gh api repos/KitagawaFuuga/fare-map/rulesets/25770948 --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'`（`tdd-evidence` が並べば有効）
@@ -123,6 +125,7 @@ Actions の画面でワークフローを無効にしても止まる。
 1. ブランチ `auto/trial-<日付>` で draft の PR を2つ出す（ブランチ名は `auto/` で始める。そうでないと `tdd-evidence` が動かない）。
    - 通る例: 小さな実装の変更と、その単体テストと、画面のテスト（`e2e/`）を1つの PR に入れる。`tdd-evidence` が通る
    - 落ちる例: 実装の変更だけを出す（テストを足さない）。`tdd-evidence` が「テストが無い」で落ちる
-2. 2つの PR の Checks の要約欄を読み、通る例が通り、落ちる例が落ちたことを見てから、どちらも閉じてブランチを消す
+2. 1つめの PR で `tdd-evidence` が動いたら、上の項目10（ruleset の必須チェックに足す）を行う。
+   2つの PR の Checks の要約欄を読み、通る例が通り、落ちる例が落ちたことを見てから、どちらも閉じてブランチを消す
 3. 次の自動修正が実際に動いたとき、fix ジョブのログで、`lib/` などへの編集が「Not logged in」で止められていないことを確かめる
    （CI の修正役で `disableAllHooks` を使うのはこれが初めて）

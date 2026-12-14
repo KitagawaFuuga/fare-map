@@ -204,6 +204,48 @@ describe("自動修正の流れ", () => {
   it("手元の Probity の設定は、修正役に書き換えさせない", () => {
     expect(round).toContain("Edit(probity.config.ts),Write(probity.config.ts)");
   });
+
+  // finalize の job（次の job の手前まで）
+  const finalize = (): string => {
+    const jobs = topLevelBlock(
+      withoutComments(readWorkflow("auto-fix.yml")),
+      "jobs",
+    );
+    return (
+      jobs
+        .split(/^(?= {2}\w[\w-]*:$)/m)
+        .find((job) => /^ {2}finalize:/.test(job)) ?? ""
+    );
+  };
+
+  it("finalize は tdd-evidence を名前で待ち、待つ間に job が切られない", () => {
+    const block = finalize();
+    expect(block).toMatch(/^ {4}timeout-minutes: 100$/m);
+    expect(block).toContain('select(.name=="tdd-evidence")');
+  });
+
+  it("finalize は pending が1件でもあれば待ち、無ければ最後に終わった実行の結果を見る", () => {
+    const block = finalize();
+    expect(block).toContain('any(.bucket == "pending")');
+    expect(block).toContain("sort_by(.completedAt)");
+  });
+
+  it("finalize は tdd-evidence を待ってから ready-to-merge を付ける", () => {
+    const block = finalize();
+    const wait = block.indexOf('select(.name=="tdd-evidence")');
+    const label = block.indexOf("--add-label ready-to-merge");
+    expect(wait).toBeGreaterThanOrEqual(0);
+    expect(label).toBeGreaterThan(wait);
+  });
+
+  it("修正役への指示に tdd-evidence と data/・public/ が書かれている", () => {
+    const fix = readFileSync(
+      path.join(process.cwd(), ".claude", "automation", "fix.md"),
+      "utf8",
+    );
+    expect(fix).toContain("tdd-evidence");
+    expect(fix).toMatch(/^3\. .*`data\/`.*`public\/`/m);
+  });
 });
 
 describe(".github/workflows/ 全体", () => {

@@ -103,7 +103,7 @@ jobs:
     needs: [pick, round1, round2]
     if: always() && needs.pick.outputs.issue != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 100
     permissions:
       contents: read
       issues: write
@@ -218,9 +218,24 @@ jobs:
                 sleep 60
               done
               if timeout 2400 gh pr checks "$pr" --required --watch --fail-fast; then
-                gh pr edit "$pr" --add-label ready-to-merge
-                { [ -n "$READY_TOKEN" ] && GH_TOKEN="$READY_TOKEN" gh pr ready "$pr"; } || gh pr comment "$pr" --body "draft を外せませんでした。merge の前に手で外してください。"
-                gh issue edit "$ISSUE" --remove-label auto:failed --remove-label auto:next --remove-label needs-human || true
+                # tdd-evidence（赤→緑の確認）は必須チェックに入っていないので、名前で待つ。
+                # 同じ commit に cancel の実行が残ることがあるので、pending があれば待ち、無ければ最後に終わった実行を見る
+                evidence=""
+                for i in $(seq 1 45); do
+                  b=$(gh pr checks "$pr" --json name,bucket,completedAt --jq '[.[] | select(.name=="tdd-evidence")] | if length == 0 then "" elif any(.bucket == "pending") then "pending" else (sort_by(.completedAt) | last | .bucket) end' 2>/dev/null) || b=""
+                  case "$b" in
+                    pass|skipping) evidence=ok; break ;;
+                    fail|cancel) break ;;
+                  esac
+                  sleep 60
+                done
+                if [ "$evidence" = ok ]; then
+                  gh pr edit "$pr" --add-label ready-to-merge
+                  { [ -n "$READY_TOKEN" ] && GH_TOKEN="$READY_TOKEN" gh pr ready "$pr"; } || gh pr comment "$pr" --body "draft を外せませんでした。merge の前に手で外してください。"
+                  gh issue edit "$ISSUE" --remove-label auto:failed --remove-label auto:next --remove-label needs-human || true
+                else
+                  to_human "赤→緑の確認（tdd-evidence）が通りませんでした（または45分で終わりませんでした）。PR の Checks の要約欄に理由があります。"
+                fi
               else
                 to_human "レビューは通りましたが、PR の CI（必須チェック）が通りませんでした（または40分で終わりませんでした）。"
               fi

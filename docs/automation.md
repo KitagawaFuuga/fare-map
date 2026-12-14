@@ -105,7 +105,7 @@ Actions の画面でワークフローを無効にしても止まる。
 8. 使った量は各実行の要約欄に出る（トークン数・ターン数）。Pro の枠は5時間ごとと週の上限があり、手作業と同じ枠を使う。
    手作業に響くなら `AUTOMATION_MODEL=sonnet` にするか、修正を止める。
 9. `lib/` `app/` `components/` `hooks/` `data/` `public/`（とルート直下の `.ts` `.tsx` `.js` `.mjs`）を変える修正も、draft の PR まで出る。ただし TDD は次の形で確かめる（[0015](decisions/0015-tdd-evidence-instead-of-probity-in-ci.md)。以前の [0012](decisions/0012-no-token-for-probity-in-ci.md) を置き換えた）。
-   - CI の修正役ではフックを全部止める（`disableAllHooks`）。CI では環境変数の消去でトークンが消え、Probity の判定役が「Not logged in」で全部止まるため（2026-12-04、#77）。Claude のトークンは AI の近くに置かない
+   - CI の修正役ではフックを全部止める（`disableAllHooks`。claude-code-action の `settings:` で渡り、ユーザー設定に混ぜられる。`.claude/settings.json` に値を書くとそちらが勝つので書かない。効かなくなれば修正役の編集が止まり、PR は人に回る）。CI では環境変数の消去でトークンが消え、Probity の判定役が「Not logged in」で全部止まるため（2026-12-04、#77）。Claude のトークンは AI の近くに置かない
    - 代わりに PR の CI の `tdd-evidence`（`auto/` ブランチの PR だけ）が、足したテストを「直す前のコードで流して落ちる」「直した後のコードで流して通る」と確かめる。要約欄に判定と理由が出る
    - `auto-fix.yml` の finalize は `tdd-evidence` を最大45分待ち、`pass` のときだけ PR を ready にする。それ以外（失敗・待ちきれない・skip）は人に回る
    - 実装を変えたのにテストが無い、テストが直す前でも通る、直す前のコードがビルドできない、のどれも落ちる。理由は要約欄に書いてある
@@ -113,6 +113,7 @@ Actions の画面でワークフローを無効にしても止まる。
 10. ruleset「main を守る」の必須チェックに `tdd-evidence` を足す（手作業。ID は [0010](decisions/0010-require-approval-for-merge.md) にある）。
     **この PR を merge したあと、下の「merge のあとの試し」の1つめの `auto/trial` の PR で `tdd-evidence` が1回動いてから**行う（「Add checks」には、最近動いたチェックの名前しか出ないことが多いため）。
     それまでも、finalize が `tdd-evidence` を名前で待つので、守りが空くわけではない。
+    ただし登録するまでは、ready-to-merge のラベルが付いたあとに commit を push されても、ラベルは付いたままになる。merge の前に、PR の Checks で最新の commit の結果を見ること。項目10を行えばこの穴は閉じる。
     GitHub の Settings → Rules → Rulesets →「main を守る」→ Require status checks to pass → Add checks で `tdd-evidence` を選んで保存する。
     人の PR や Dependabot の PR では skip されるので、止まらない。入ったかは次で確かめる:
     `gh api repos/KitagawaFuuga/fare-map/rulesets/25770948 --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'`（`tdd-evidence` が並べば有効）
@@ -122,10 +123,20 @@ Actions の画面でワークフローを無効にしても止まる。
 
 `tdd-evidence` は、ワークフローが main に入ってからでないと CI の上で確かめられない。merge のあとに次を1回やる。
 
-1. ブランチ `auto/trial-<日付>` で draft の PR を2つ出す（ブランチ名は `auto/` で始める。そうでないと `tdd-evidence` が動かない）。
-   - 通る例: 小さな実装の変更と、その単体テストと、画面のテスト（`e2e/`）を1つの PR に入れる。`tdd-evidence` が通る
-   - 落ちる例: 実装の変更だけを出す（テストを足さない）。`tdd-evidence` が「テストが無い」で落ちる
+1. ブランチ `auto/trial-<日付>-<名前>` で draft の PR を4つ出す（ブランチ名は `auto/` で始め、fork ではなくこのリポジトリに push する。そうでないと `tdd-evidence` が動かない）。
+   作るのは所有者か、所有者の OK を得た Claude。`tdd-evidence` の結果は PR の Checks の要約欄で読む。
+
+   | 例 | 中身 | 期待する結果 |
+   |----|------|--------------|
+   | 通る | 小さな実装の変更と、その変更を捕まえる単体テストと、画面のテスト（`e2e/`）を1つの PR に入れる | OK |
+   | 落ちる1（テスト無し） | 実装の変更だけ出す。テストは足さない | NG「実装を変えているのに、テスト（__tests__/ の *.test.ts、e2e/ の *.spec.ts）が変わっていない」 |
+   | 落ちる2（単体が素通り） | `lib/geo.ts` の末尾にコメントを1行足す。あわせて `lib/__tests__/trial-geo.test.ts` を新しく作り、既存の `boundsOf([])` が `null` を返すことだけを確かめる。直す前のコードでも通る | NG「変えたテストが、直す前のコードでも通る（変更を捕まえていない）」 |
+   | 落ちる3（画面が素通り） | `public/trial.txt` を新しく作る（中身は1行でよい）。あわせて `e2e/trial.spec.ts` を新しく作り、`/` が 200 を返すことだけを確かめる。直す前のコードでも通る | NG「変えたテストが、直す前のコードでも通る（変更を捕まえていない）」 |
+
+   落ちる2と3は、「赤の確認がいつも失敗する」状態（赤の側のサーバーが起動できない、環境の不具合など）を見分けるために要る。
+   その状態だと全部の PR が OK になり、通る例だけでは見つからない。この2つが NG にならなければ、項目10は行わない。
 2. 1つめの PR で `tdd-evidence` が動いたら、上の項目10（ruleset の必須チェックに足す）を行う。
-   2つの PR の Checks の要約欄を読み、通る例が通り、落ちる例が落ちたことを見てから、どちらも閉じてブランチを消す
+   4つの PR の Checks の要約欄を読み、通る例が OK、落ちる例が期待どおりの理由で NG になったことを見る。
+   PR はどれも draft のまま merge せず、見終わったら閉じてブランチを消す
 3. 次の自動修正が実際に動いたとき、fix ジョブのログで、`lib/` などへの編集が「Not logged in」で止められていないことを確かめる
    （CI の修正役で `disableAllHooks` を使うのはこれが初めて）

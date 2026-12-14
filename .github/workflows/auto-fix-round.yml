@@ -148,7 +148,7 @@ jobs:
           # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
           # 修正役のコマンドは必ずサンドボックスで動かし（外す指定を許さない）、バックグラウンドで動かし続けさせない
           # （サンドボックスの外で動くフックや後ろの手順と同時に、修正役のコードが動かないように）
-          # プロジェクトのフックは止める（--settings の disableAllHooks はプロジェクトの設定より優先）。
+          # プロジェクトのフックは止める（action の settings: は ~/.claude/settings.json に混ぜられる。.claude/settings.json に値が無いので効く）。
           # TDD の判定役は CI でログインできず Edit が全部止まるため。赤→緑は PR の CI（tdd-evidence）が見る
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"disableAllHooks":true,

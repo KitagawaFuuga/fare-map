@@ -33,8 +33,10 @@
 ### 1. 修正役の中では Probity を動かさない
 
 `auto-fix-round.yml` の fix ジョブが Claude に渡す設定（`$RUNNER_TEMP/settings.json`）に `"disableAllHooks": true` を足す。
-公式ドキュメント（https://code.claude.com/docs/en/hooks の「Disable or remove hooks」）によれば、`--settings` の
-`disableAllHooks: true` はプロジェクトの `.claude/settings.json` のフックより優先され、その実行だけフックを止める。
+この設定は claude-code-action の `settings:` 入力で渡し、action がユーザー設定（`~/.claude/settings.json`）に混ぜる（`--settings` の引数ではない）。
+公式ドキュメント（https://code.claude.com/docs/en/hooks の「Disable or remove hooks」）によれば、プロジェクトの設定に
+`"disableAllHooks": false` があればそちらが勝つ。今は `.claude/settings.json` に値が無いので効き、`.claude/` は check-diff が AI から守る。
+効かなくなったら修正役の編集が止まるだけで、PR は人に回る（安全側に倒れる）。
 個別のフックだけを止める手段は無い（同ページ）ので、`guard-shell-writes` も一緒に止まる。
 CI ではあとで赤→緑を確かめるので、シェルからの書き換えを止める理由も無くなる（AI の判断）。
 
@@ -86,7 +88,7 @@ CI ではあとで赤→緑を確かめるので、シェルからの書き換�
 - `publish` ジョブの `check-diff.ts` から `--tdd-guard` を外し、`AUTOMATION_PROBITY_VERIFIED` の変数も使わなくする
   （アプリ本体の修正も draft の PR として出す）
 - `auto-fix.yml` の finalize は、すでに「PR の必須チェックが全部通ったら ready-to-merge、通らなければ人に回す」を行っている。
-  これに加えて、`tdd-evidence` を**名前で必ず待ち**、成功（skip を含む）でなければ人に回す。
+  これに加えて、`tdd-evidence` を**名前で必ず待ち**、成功（pass）でなければ人に回す。skip も人に回す（0015）。
   ruleset への登録（手作業）に頼ると、登録前のあいだ赤→緑を見ないまま ready-to-merge が付くため（AI の判断）。
   手で merge するときの守りとして、`tdd-evidence` を main の ruleset の必須チェックにも足す（ユーザーが手順書に従って足す）
 - `fix.md`（修正役への指示）に、「アプリ本体を変えるときは、先に落ちるテストを書く。CI が直す前のコードで落ちることを確かめる」と書く

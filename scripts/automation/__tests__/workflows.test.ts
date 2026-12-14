@@ -177,6 +177,35 @@ describe("tdd-evidence.yml", () => {
   });
 });
 
+describe("自動修正の流れ", () => {
+  const round = readWorkflow("auto-fix-round.yml");
+
+  it("CI の修正役は、設定の JSON でフックをすべて止める", () => {
+    const settings =
+      /cat > "\$RUNNER_TEMP\/settings\.json" <<'JSON'\n([\s\S]*?)\n\s*JSON\n/.exec(
+        round,
+      )?.[1] ?? "";
+    expect(settings).toContain('"disableAllHooks":true');
+  });
+
+  it("auto-fix-round.yml に Probity の手順と --tdd-guard の名残が無い", () => {
+    for (const word of [
+      "probity-summary",
+      "PROBITY_LOG",
+      "probity --version",
+      "--tdd-guard",
+      "TDD_GUARD",
+      "AUTOMATION_PROBITY_VERIFIED",
+    ]) {
+      expect(round.includes(word), `${word} が残っている`).toBe(false);
+    }
+  });
+
+  it("手元の Probity の設定は、修正役に書き換えさせない", () => {
+    expect(round).toContain("Edit(probity.config.ts),Write(probity.config.ts)");
+  });
+});
+
 describe(".github/workflows/ 全体", () => {
   it("コメントの行を除いて、どのファイルにも pull_request_target が無い", () => {
     const files = readdirSync(WORKFLOWS_DIR).filter((file) =>

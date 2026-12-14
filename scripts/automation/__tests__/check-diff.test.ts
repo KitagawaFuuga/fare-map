@@ -4,7 +4,6 @@ import {
   checkDiff,
   countedLines,
   touchesProtected,
-  touchesTddDirs,
   touchesUi,
 } from "@/scripts/automation/check-diff";
 
@@ -73,51 +72,38 @@ describe("countedLines", () => {
 describe("checkDiff", () => {
   it("300行ちょうどは通し、301行で止める", () => {
     expect(MAX_DIFF_LINES).toBe(300);
-    expect(checkDiff("300\t0\tlib/a.ts", { tddGuard: false }).ok).toBe(true);
-    expect(checkDiff("301\t0\tlib/a.ts", { tddGuard: false }).ok).toBe(false);
+    expect(checkDiff("300\t0\tlib/a.ts").ok).toBe(true);
+    expect(checkDiff("301\t0\tlib/a.ts").ok).toBe(false);
   });
 
   it("仕組みのファイルに触れたら理由付きで止める", () => {
-    const r = checkDiff("1\t0\t.claude/settings.json", { tddGuard: false });
+    const r = checkDiff("1\t0\t.claude/settings.json");
     expect(r.ok).toBe(false);
     expect(r.reasons.join()).toContain(".claude/settings.json");
   });
 
   it("2進のファイル（行数で測れない）を変える差分は、テストの場所でも理由付きで止める", () => {
-    const r = checkDiff("-\t-\tpublic/x.png\n", { tddGuard: false });
+    const r = checkDiff("-\t-\tpublic/x.png\n");
     expect(r.ok).toBe(false);
     expect(r.reasons.join()).toContain("public/x.png");
-    expect(
-      checkDiff("-\t-\tlib/__tests__/fixtures/a.zip\n", { tddGuard: false }).ok,
-    ).toBe(false);
+    expect(checkDiff("-\t-\tlib/__tests__/fixtures/a.zip\n").ok).toBe(false);
     // 2進でない行は止めない（行数 0 の変更も通す）
-    expect(checkDiff("0\t0\tdocs/a.md\n", { tddGuard: false }).ok).toBe(true);
-  });
-
-  it("tddGuard のときだけ lib/ などに触れた差分を止める", () => {
-    expect(checkDiff("1\t0\tlib/a.ts", { tddGuard: true }).ok).toBe(false);
-    expect(checkDiff("1\t0\tlib/a.ts", { tddGuard: false }).ok).toBe(true);
-    expect(checkDiff("1\t0\tdocs/a.md", { tddGuard: true }).ok).toBe(true);
+    expect(checkDiff("0\t0\tdocs/a.md\n").ok).toBe(true);
   });
 });
 
-describe("touchesUi / touchesTddDirs", () => {
+describe("touchesUi", () => {
   it("画面に関わるパスだけ ui と判定する", () => {
     expect(touchesUi(["components/SearchPanel.tsx"])).toBe(true);
     expect(touchesUi(["app/globals.css"])).toBe(true);
     expect(touchesUi(["lib/fare/calculator.ts"])).toBe(false);
-  });
-
-  it("TDD の対象のディレクトリを見分ける", () => {
-    expect(touchesTddDirs(["hooks/useX.ts"])).toBe(true);
-    expect(touchesTddDirs(["scripts/fare/a.ts", "docs/a.md"])).toBe(false);
   });
 });
 
 describe("ファイル名の書き方ですり抜けない", () => {
   it("-z（NUL 区切り）の numstat を読み、非 ASCII の名前でも仕組みのファイルを止める", () => {
     const z = "1\t0\t.claude/automation/日本語.md\u00002\t0\tlib/a.ts\u0000";
-    const r = checkDiff(z, { tddGuard: false });
+    const r = checkDiff(z);
     expect(r.ok).toBe(false);
     expect(r.reasons.join()).toContain(".claude/automation/日本語.md");
     expect(countedLines(z)).toBe(3);
@@ -125,9 +111,7 @@ describe("ファイル名の書き方ですり抜けない", () => {
 
   it("引用符で囲まれたパス（-z なしの非 ASCII）は中身を確かめられないので止める", () => {
     // git は非 ASCII の名前を "scripts/automation/\346\227\245.ts" のように8進で引用する
-    const r = checkDiff('1\t0\t"scripts/automation/\\346\\227\\245.ts"\n', {
-      tddGuard: false,
-    });
+    const r = checkDiff('1\t0\t"scripts/automation/\\346\\227\\245.ts"\n');
     expect(r.ok).toBe(false);
   });
 });

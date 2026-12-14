@@ -272,8 +272,32 @@ export function playwrightFilter(file: string, root: string): string {
   return `^${escapeRe(abs)}$`;
 }
 
-function runUnit(files: string[]): Outcome {
-  return runNode([VITEST(), "run", ...files], UNIT_LIMIT * MIN);
+export type Phase = "green" | "red";
+
+// 赤では「テストが見つからない」を失敗にしない。base の設定（vitest.config.ts など）が
+// 変えたテストを拾わないだけで終了コード 1 になり、赤に数えてしまうのを防ぐ（見つからなければ pass → NG）
+export function vitestArgs(files: string[], phase: Phase): string[] {
+  return ["run", ...files, ...(phase === "red" ? ["--passWithNoTests"] : [])];
+}
+
+export function playwrightArgs(
+  files: string[],
+  root: string,
+  phase: Phase,
+): string[] {
+  return [
+    "test",
+    ...files.map((f) => playwrightFilter(f, root)),
+    "--project",
+    "chromium",
+    "--project",
+    "mobile-chrome",
+    ...(phase === "red" ? ["--pass-with-no-tests"] : []),
+  ];
+}
+
+function runUnit(files: string[], phase: Phase): Outcome {
+  return runNode([VITEST(), ...vitestArgs(files, phase)], UNIT_LIMIT * MIN);
 }
 
 function build(): Outcome {
@@ -305,7 +329,7 @@ async function waitForServer(
 
 // 本番ビルドのサーバーを起こして画面のテストを流す。
 // playwright.config.ts の webServer は使わない（毎回ビルドし直し、赤で head のテストまで型検査されるため）
-async function runE2e(files: string[]): Promise<Outcome> {
+async function runE2e(files: string[], phase: Phase): Promise<Outcome> {
   let exited = false;
   const server = spawn(
     process.execPath,
@@ -325,15 +349,7 @@ async function runE2e(files: string[]): Promise<Outcome> {
   try {
     if (!(await waitForServer(() => exited, SERVER_WAIT_MS))) return "error";
     return runNode(
-      [
-        PLAYWRIGHT(),
-        "test",
-        ...files.map((f) => playwrightFilter(f, process.cwd())),
-        "--project",
-        "chromium",
-        "--project",
-        "mobile-chrome",
-      ],
+      [PLAYWRIGHT(), ...playwrightArgs(files, process.cwd(), phase)],
       E2E_LIMIT * MIN,
       { E2E_BASE_URL: ORIGIN },
     );
@@ -347,12 +363,13 @@ function buildOutcome(o: Outcome): Outcome {
   return o === "pass" || o === "timeout" ? o : "error";
 }
 
-async function runTests(c: Classified, buildFirst: boolean): Promise<Outcome> {
+async function runTests(c: Classified, phase: Phase): Promise<Outcome> {
   const outcomes: Outcome[] = [];
-  if (c.unit.length > 0) outcomes.push(runUnit(c.unit));
+  if (c.unit.length > 0) outcomes.push(runUnit(c.unit, phase));
   if (c.e2e.length > 0) {
-    const built = buildFirst ? buildOutcome(build()) : "pass";
-    outcomes.push(built === "pass" ? await runE2e(c.e2e) : built);
+    // 赤のビルドは呼び出し側で base の木に対して済ませてある
+    const built = phase === "green" ? buildOutcome(build()) : "pass";
+    outcomes.push(built === "pass" ? await runE2e(c.e2e, phase) : built);
   }
   return combine(outcomes);
 }
@@ -398,7 +415,7 @@ async function run(base: string): Promise<void> {
   let red: RedOutcome | null = null;
   const hasTests = c.unit.length > 0 || c.e2e.length > 0;
   if (c.impl.length > 0 && hasTests) {
-    green = await runTests(c, true);
+    green = await runTests(c, "green");
     if (green === "pass") {
       if (c.e2e.length > 0) {
         // ビルドだけは全部の変更を base に戻した木で行う（head のテストが base の実装を import して型エラーになるのを避ける）
@@ -407,11 +424,11 @@ async function run(base: string): Promise<void> {
           red = "build-failed";
         } else {
           applyTree(toHead(changes.filter((ch) => !isImpl(ch.path))), "HEAD");
-          red = await runTests(c, false);
+          red = await runTests(c, "red");
         }
       } else {
         applyTree(toBase(c.impl), mergeBase);
-        red = await runTests(c, false);
+        red = await runTests(c, "red");
       }
     }
   }

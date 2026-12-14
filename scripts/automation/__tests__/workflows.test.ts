@@ -230,12 +230,49 @@ describe("自動修正の流れ", () => {
     expect(block).toContain("sort_by(.completedAt)");
   });
 
-  it("finalize は tdd-evidence を待ってから ready-to-merge を付ける", () => {
+  it("finalize は tdd-evidence が pass のときだけ成功にし、skipping・fail・cancel は待たずに止める", () => {
     const block = finalize();
-    const wait = block.indexOf('select(.name=="tdd-evidence")');
-    const label = block.indexOf("--add-label ready-to-merge");
-    expect(wait).toBeGreaterThanOrEqual(0);
-    expect(label).toBeGreaterThan(wait);
+    const cases = /case "\$b" in\n([\s\S]*?)\n\s*esac/.exec(block)?.[1] ?? "";
+    const arms = cases
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    expect(arms).toEqual([
+      "pass) evidence=ok; break ;;",
+      "skipping|fail|cancel) break ;;",
+    ]);
+  });
+
+  it("ready-to-merge と gh pr ready は成功の枝だけにあり、else の枝は to_human する", () => {
+    const block = finalize();
+    const ifLine = 'if [ "$evidence" = ok ]; then';
+    const start = block.indexOf(ifLine);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const rest = block.slice(start + ifLine.length);
+    const elseAt = rest.search(/^\s*else\s*$/m);
+    expect(elseAt).toBeGreaterThanOrEqual(0);
+    const success = rest.slice(0, elseAt);
+    const failure = rest.slice(elseAt).split(/^\s*fi\s*$/m)[0] ?? "";
+    expect(success).toContain("--add-label ready-to-merge");
+    expect(success).toContain('gh pr ready "$pr"');
+    expect(failure).toContain(
+      'to_human "赤→緑の確認（tdd-evidence）が通りませんでした（または45分で終わりませんでした）。PR の Checks の要約欄に理由があります。"',
+    );
+    // 成功の枝の外には、ラベルも draft 解除も無い
+    expect(block.split("--add-label ready-to-merge")).toHaveLength(2);
+    expect(block.split('gh pr ready "$pr"')).toHaveLength(2);
+    expect(failure).not.toContain("ready-to-merge");
+    expect(failure).not.toContain("gh pr ready");
+  });
+
+  it("最後の（45回目の）試行のあとは sleep しない", () => {
+    const block = finalize();
+    const loop =
+      /for i in \$\(seq 1 45\); do\n([\s\S]*?)\n\s*done/.exec(block)?.[1] ?? "";
+    expect(loop).toContain("sleep 60");
+    expect(loop).toMatch(
+      /\[ "\$i" -lt 45 \] && sleep 60|if \[ "\$i" -lt 45 \]/,
+    );
   });
 
   it("修正役への指示に tdd-evidence と data/・public/ が書かれている", () => {

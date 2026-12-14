@@ -223,11 +223,12 @@ jobs:
                 evidence=""
                 for i in $(seq 1 45); do
                   b=$(gh pr checks "$pr" --json name,bucket,completedAt --jq '[.[] | select(.name=="tdd-evidence")] | if length == 0 then "" elif any(.bucket == "pending") then "pending" else (sort_by(.completedAt) | last | .bucket) end' 2>/dev/null) || b=""
+                  # auto/ の PR では必ず動く job なので、skipping は成功に数えない（ブランチ名や job の if がずれたときに ready にしない）
                   case "$b" in
-                    pass|skipping) evidence=ok; break ;;
-                    fail|cancel) break ;;
+                    pass) evidence=ok; break ;;
+                    skipping|fail|cancel) break ;;
                   esac
-                  sleep 60
+                  if [ "$i" -lt 45 ]; then sleep 60; fi
                 done
                 if [ "$evidence" = ok ]; then
                   gh pr edit "$pr" --add-label ready-to-merge

@@ -13,7 +13,7 @@ import {
   type Classified,
   type Outcome,
   type RedOutcome,
-} from "@/scripts/automation/tdd-evidence";
+} from "@/scripts/automation/tdd-evidence-judge";
 
 const A = (path: string): Change => ({ status: "A", path });
 const M = (path: string): Change => ({ status: "M", path });

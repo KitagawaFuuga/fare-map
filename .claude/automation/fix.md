@@ -20,7 +20,8 @@
 
 1. リポジトリの `CLAUDE.md` と `AGENTS.md` を読み、その決まりに従う（TDD、`docs/decisions/`、`docs/ai-incidents.md`）。
 2. 原因を特定する。Issue の根拠が崩れた（問題が再現しない、基準を満たしている）ときは、何も変えずに `.automation-out/no-fix.md` に理由を書いて終える。
-3. `lib/` `app/` `components/` `hooks/` の変更は、失敗するテストを先に書いて赤を確かめてから実装する。
+3. `lib/` `app/` `components/` `hooks/` `data/` `public/` の変更は、失敗するテストを先に書いて赤を確かめてから実装する。
+   PR の CI（tdd-evidence）が、変えたテストを直す前のコードで流して落ちること、直した後で通ることを確かめる。テストを足さない実装の変更や、直す前でも通るテストは人に回る。画面の変更は e2e/ の *.spec.ts で示す。
 4. 画面に関わる変更は、単体テストだけでなく `npm run e2e` でも確かめる。単体テストだけで済ませると、画面で動かない変更を見逃しやすい。
 5. `npm test`・`npm run typecheck`・`npm run lint`・`npm run format:check` を流して通す。
 6. commit のメッセージを `.automation-out/commit-msg.txt` に書く。1行目は Conventional Commits の題（`fix:`・`feat:`・`test:`・`refactor:`・`docs:`・`chore:` で始め、100字以内）、2行目からは本文。

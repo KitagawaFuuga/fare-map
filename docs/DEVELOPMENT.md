@@ -37,7 +37,7 @@ docs/         このメモ、設計判断、テストの記録
 
 ## 進め方
 
-- **TDD**: `lib/`・`app/`・`components/`・`hooks/` は赤のテストを先に書く。Probity（`probity.config.ts`）が PreToolUse で強制する。Probity は Edit・Write しか見ないので、シェルからの書き換えは `scripts/hooks/guard-shell-writes.ts`（`.claude/settings.json`）が止める。
+- **TDD**: `lib/`・`app/`・`components/`・`hooks/` は赤のテストを先に書く。Probity（`probity.config.ts`）が PreToolUse で強制する。Probity は Edit・Write しか見ないので、シェルからの書き換えは `scripts/hooks/guard-shell-writes.ts`（`.claude/settings.json`）が止める。自動修正の PR では、CI の `tdd-evidence` が「変えたテストが直す前で落ち、直した後で通る」を確かめる（[決定 0015](decisions/0015-tdd-evidence-instead-of-probity-in-ci.md)）。
 - **設計判断**: 選択肢が2つ以上あった決定は `docs/decisions/` に1件1ファイル。データの出典・デプロイ・公開範囲に関わるものはユーザーが選ぶ。
 - **テストの検出力**: テストは書いた直後は通るので、わざと壊して落ちることを確かめてからコミットする。
   ミューテーションテスト（Stryker）で `lib/` を週1回壊して測る（[0004](decisions/0004-mutation-testing.md)）。PR では変わった `lib/` のファイルだけを測り、見逃しが1つでもあれば落ちる。結果の変わらない壊し方は整理で消すか `// Stryker disable next-line <Mutator>: 理由` で外す。手元で同じ確認をするには `npx stryker run stryker.pr.config.mjs --mutate <ファイル>`。全国の路線網を読むテストや1件が数秒かかるテストは `*.slow.test.ts` の名前にする（計測から外す目印）。
@@ -72,7 +72,7 @@ docs/         このメモ、設計判断、テストの記録
 | `RATE_LIMIT_CAPACITY`、`REACHABLE_CACHE_ENTRIES` | `.env` / Container App | レート制限と結果キャッシュ。既定値は `.env.example` |
 | `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`AZURE_CREDENTIALS` | GitHub Secrets | デプロイ |
 | `CLAUDE_CODE_OAUTH_TOKEN`、`AUTOMATION_APP_CLIENT_ID`、`AUTOMATION_APP_PRIVATE_KEY` | GitHub Secrets | 自動化（Claude のサブスク、書き込み用の GitHub App） |
-| `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_DEPS_ENABLED`、`AUTOMATION_PROBITY_VERIFIED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
+| `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_DEPS_ENABLED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
 
 ## 参照資料
 

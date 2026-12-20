@@ -89,7 +89,6 @@ jobs:
             sleep 30
           done
           exit 1
-      - run: npx --no-install probity --version
       # 環境変数の消去（SCRUB）で、Claude が動かすコマンドを別の PID 名前空間に分けるための道具。
       # Action が自分で入れるのは allowed_non_write_users のときだけなので、ここで入れる
       - name: Sandbox tools
@@ -149,8 +148,11 @@ jobs:
           # コマンドにも効き git が動かないので、commit は Claude ではなく後ろの Result の手順が行う（2026-12-02 の試運転）
           # 修正役のコマンドは必ずサンドボックスで動かし（外す指定を許さない）、バックグラウンドで動かし続けさせない
           # （サンドボックスの外で動くフックや後ろの手順と同時に、修正役のコードが動かないように）
+          # プロジェクトのフックは止める（action の settings: は ~/.claude/settings.json に混ぜられる。.claude/settings.json に値が無いので効く）。
+          # TDD の判定役は CI でログインできず Edit が全部止まるため。赤→緑は PR の CI（tdd-evidence）が見る
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
-          {"env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"},
+          {"disableAllHooks":true,
+           "env":{"BASH_DEFAULT_TIMEOUT_MS":"900000","BASH_MAX_TIMEOUT_MS":"1800000","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS":"1"},
            "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]},
            "sandbox":{"allowUnsandboxedCommands":false}}
           JSON
@@ -161,8 +163,6 @@ jobs:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           # 設定の env より先に読まれる場合に備えて、プロセスの環境にも置く
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
-          # Probity のフックが呼ばれた記録（.claude/settings.json が --debug に渡す）。リポジトリの外に置き、commit に混ぜない
-          PROBITY_LOG: ${{ runner.temp }}/probity.jsonl
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # 読み取りだけのトークン。push と PR は publish ジョブが App のトークンで行う
@@ -243,9 +243,6 @@ jobs:
             echo "### 修正（${ROUND} 回目）の使った量"
             node --no-warnings "$TOOLS/usage-summary.ts" --header
             node --no-warnings "$TOOLS/usage-summary.ts" "fix$ROUND" "$EXEC"
-            echo
-            # 診断のための行なので、失敗しても手順を止めない
-            node --no-warnings "$TOOLS/probity-summary.ts" "$RUNNER_TEMP/probity.jsonl" || echo "Probity: 要約できなかった"
           } > "$RUNNER_TEMP/summary.md"
           # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
           if node --no-warnings "$TOOLS/secret-scan.ts" < "$RUNNER_TEMP/summary.md" > /dev/null; then
@@ -324,9 +321,6 @@ jobs:
           path: ${{ runner.temp }}/in
       - name: Check diff
         id: check
-        env:
-          # Probity が CI の Claude で動くと確かめるまでは、lib/ などの変更を人に回す（設計書: TDD の強制を外したまま進めない）
-          TDD_GUARD: ${{ vars.AUTOMATION_PROBITY_VERIFIED == 'true' && '' || '--tdd-guard' }}
         run: |
           set -o pipefail
           git $GIT_SAFE fetch "$RUNNER_TEMP/in/fix.bundle" HEAD
@@ -335,7 +329,7 @@ jobs:
           blocked=false
           # -z で名前を引用させない（非 ASCII の名前で前方一致をすり抜けないように）
           if ! git $GIT_SAFE diff --numstat -z --no-renames origin/main...FETCH_HEAD \
-            | node --no-warnings scripts/automation/check-diff.ts $TDD_GUARD >> "$RUNNER_TEMP/reasons.txt"; then
+            | node --no-warnings scripts/automation/check-diff.ts >> "$RUNNER_TEMP/reasons.txt"; then
             blocked=true
           fi
           # 差分・commit のメッセージ・PR の本文にトークンが混ざっていたら公開しない

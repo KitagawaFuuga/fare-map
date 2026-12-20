@@ -42,7 +42,7 @@
 | 巡回・レビューの Claude | 読むだけ（書き込みの道具も Bash も無い。巡回は `npm run lint`・`typecheck` だけ） | 読み取りだけの `github.token`、Claude のトークン |
 | 修正の Claude | 直すまで（commit はワークフローが行う）。テストはサンドボックス（bubblewrap と環境変数の消去）の中で動かす。フックは全部止めて動かす（`disableAllHooks`。TDD は PR の CI があとで確かめる） | 読み取りだけの `github.token`、Claude のトークン |
 | PR の CI（`ci.yml`）・`auto-screens.yml` | AI が書いたコードのテスト（必須チェック）と、変更前後のスクリーンショット | シークレットなし。キャッシュも PR の範囲 |
-| 赤→緑の確認（`tdd-evidence.yml`、`auto/` ブランチの PR だけ） | 変えたテストを、直す前のコードと直した後のコードで流す。スクリプトは base の版を、PR のコードが動く前に写して使う | `contents: read` だけ。シークレット無し。キャッシュも PR の範囲 |
+| 赤→緑の確認（`tdd-evidence.yml`、`auto/` ブランチの PR だけ） | 変えたテストを、直す前のコードと直した後のコードで流す。スクリプト（`tdd-evidence.ts` と判定部分の `tdd-evidence-judge.ts` の2本）は base の版を、PR のコードが動く前に写して使う | `contents: read` だけ。シークレット無し。キャッシュも PR の範囲 |
 | publish・起票 | main のスクリプトだけ（`scripts/automation/`）。ブランチのコードは動かさない | GitHub App のトークン（実行ごとに1時間で切れる） |
 | pick・finalize | ラベルとコメントと、draft を外すことだけ | `github.token`（issues・pull-requests の書き込み）。draft を外す操作だけは `github.token` では権限エラーになるので、App のトークン（contents・pull-requests の書き込み。`gh pr ready` にだけ使う）で行う |
 | Dependabot の夜の確認（`deps-check.yml`） | main のスクリプトだけ。判定・資料のコメント・`ready-to-merge`/`needs-human`・CI が落ちたときの Issue。Claude は読むだけで2〜3文を書く | `github.token`（読み取りだけ）、Claude のトークン、App のトークン（pull-requests・issues の書き込み。Claude の手順のあとに作る） |

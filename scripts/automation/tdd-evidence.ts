@@ -167,8 +167,16 @@ const OUTCOME_LABEL: Record<RedOutcome, string> = {
 };
 
 // Markdown の表と本文に入れるパスのエスケープ
+// バックスラッシュを最初に逃がさないと、後から足した \ まで二重に扱われる
 const escapeCell = (s: string) =>
-  s.replace(/\|/g, "\\|").replace(/`/g, "\\`").replace(/</g, "&lt;");
+  s
+    .replace(/\\/g, () => "\\\\")
+    .replace(/\|/g, () => "\\|")
+    .replace(/`/g, () => "\\`")
+    .replace(/&/g, () => "&amp;")
+    .replace(/</g, () => "&lt;")
+    .replace(/>/g, () => "&gt;")
+    .replace(/[\r\n]/g, () => " ");
 
 export function renderSummary(
   c: Classified,

@@ -393,10 +393,37 @@ describe("renderSummary", () => {
     expect(md).toMatch(/e2e\/a\\\|b\.spec\.ts \| 画面 \|/);
   });
 
-  it("パスの | ` < をエスケープする", () => {
+  it("パスの | ` < > をエスケープする", () => {
     expect(md).toContain("e2e/a\\|b.spec.ts");
-    expect(md).toContain("e2e/&lt;c>\\`d\\`.spec.ts");
+    expect(md).toContain("e2e/&lt;c&gt;\\`d\\`.spec.ts");
     expect(md).not.toContain("e2e/a|b.spec.ts");
+  });
+
+  describe("セルのエスケープ", () => {
+    const cell = (p: string) =>
+      renderSummary(
+        { unit: [p], e2e: [], impl: [] },
+        "pass",
+        "fail",
+        judge({ unit: [p], e2e: [], impl: [] }, "pass", "fail"),
+      );
+
+    it("バックスラッシュを先に逃がし、続く | も逃がす", () => {
+      expect(cell("e2e/a\\|b.spec.ts")).toContain(
+        "| e2e/a\\\\\\|b.spec.ts | 単体 |",
+      );
+    });
+
+    it("& と > を実体参照にする", () => {
+      expect(cell("a&b>c.test.ts")).toContain(
+        "| a&amp;b&gt;c.test.ts | 単体 |",
+      );
+    });
+
+    it("パスの改行は空白にして表の行を壊さない", () => {
+      const out = cell("a\nb\r\nc.test.ts");
+      expect(out).toContain("| a b  c.test.ts | 単体 |");
+    });
   });
 
   it("赤と緑の結果の行を出す", () => {

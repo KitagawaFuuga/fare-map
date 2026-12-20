@@ -112,11 +112,15 @@ describe("tdd-evidence.yml", () => {
     expect(checkout).toContain("persist-credentials: false");
   });
 
-  it("base の版のスクリプトを写して動かし、PR 側のスクリプトを直接動かさない", () => {
+  it("base の版のスクリプト2本（実行側と判定側）を同じフォルダへ写して動かし、PR 側のスクリプトを直接動かさない", () => {
     const shell = runBlocks(code).join("\n");
     expect(shell).toContain(
       'git show "${BASE:?}:scripts/automation/tdd-evidence.ts"',
     );
+    expect(shell).toContain(
+      'git show "${BASE:?}:scripts/automation/tdd-evidence-judge.ts"',
+    );
+    expect(shell).toContain('"$RUNNER_TEMP/tdd-evidence-judge.ts"');
     expect(shell).toContain('"$RUNNER_TEMP/tdd-evidence.ts"');
     expect(shell).not.toContain(
       "node --no-warnings scripts/automation/tdd-evidence.ts",

@@ -40,9 +40,11 @@ jobs:
           base=$(git merge-base "$BASE_SHA" HEAD)
           test -n "$base"
           echo "BASE=$base" >> "$GITHUB_ENV"
-      # PR のコードが動く前に、base の版のスクリプトを PR の外へ写す（PR がスクリプトを書き換えても効かない）
+      # PR のコードが動く前に、base の版のスクリプト2本（実行側と判定側）を PR の外の同じフォルダへ写す（PR がスクリプトを書き換えても効かない）
       - name: Copy base script
-        run: git show "${BASE:?}:scripts/automation/tdd-evidence.ts" > "$RUNNER_TEMP/tdd-evidence.ts"
+        run: |
+          git show "${BASE:?}:scripts/automation/tdd-evidence.ts" > "$RUNNER_TEMP/tdd-evidence.ts"
+          git show "${BASE:?}:scripts/automation/tdd-evidence-judge.ts" > "$RUNNER_TEMP/tdd-evidence-judge.ts"
       # 出力が1行も無いまま 0 で終わったら（スクリプトの入口が働かなかったら）、通ったことにせず落とす
       - name: Plan
         id: plan

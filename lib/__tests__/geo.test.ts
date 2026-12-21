@@ -41,4 +41,16 @@ describe("boundsOf", () => {
   it("点が無ければ null（到達駅が0件なら地図を動かさない）", () => {
     expect(boundsOf([])).toBeNull();
   });
+
+  it("緯度か経度が有限でない点（NaN など）を無視して、有限な点だけで囲む", () => {
+    expect(
+      boundsOf([
+        { lat: NaN, lng: 139 },
+        { lat: 35, lng: 139.5 },
+      ]),
+    ).toEqual([
+      [139.5, 35],
+      [139.5, 35],
+    ]);
+  });
 });

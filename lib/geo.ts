@@ -10,9 +10,12 @@ export type LngLatBounds = [[number, number], [number, number]];
 
 // maplibre の fitBounds にそのまま渡せる順（[[西, 南], [東, 北]]）で返す
 export function boundsOf(points: LatLng[]): LngLatBounds | null {
-  if (points.length === 0) return null;
-  const lngs = points.map((p) => p.lng);
-  const lats = points.map((p) => p.lat);
+  const valid = points.filter(
+    (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng),
+  );
+  if (valid.length === 0) return null;
+  const lngs = valid.map((p) => p.lng);
+  const lats = valid.map((p) => p.lat);
   return [
     [Math.min(...lngs), Math.min(...lats)],
     [Math.max(...lngs), Math.max(...lats)],

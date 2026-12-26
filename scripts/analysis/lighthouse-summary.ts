@@ -24,7 +24,13 @@ export interface Row {
 }
 
 // Core Web Vitals の「良い」の基準（web.dev）。lighthouserc.json の assert と同じ値
-const LIMIT = { performance: 90, lcpMs: 2500, cls: 0.1, tbtMs: 200 };
+// （一致はテストで確かめる。変えるときは両方と下の表の見出しを変える）
+export const LIMIT = {
+  performance: 90,
+  lcpMs: 2500,
+  cls: 0.1,
+  tbtMs: 200,
+};
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

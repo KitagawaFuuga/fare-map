@@ -2,6 +2,7 @@
 // 起票の件数・ラベル・本文の見出しはここで強制する。出典の無い所見は起票しない（設計書: 根拠と出典を書けるものだけ）。
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { touchesProtected } from "./check-diff.ts";
 
 export type FindingType =
   | "performance"
@@ -18,6 +19,7 @@ export type Finding = {
   priority: Priority;
   problem: string;
   where: string;
+  files: string[];
   evidence: string;
   sources: string[];
   impact: string;
@@ -54,13 +56,14 @@ export const FINDINGS_JSON_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: [...TEXT_FIELDS, "type", "priority", "sources"],
+        required: [...TEXT_FIELDS, "type", "priority", "sources", "files"],
         properties: {
           title: text,
           type: { type: "string", enum: TYPES },
           priority: { type: "string", enum: PRIORITIES },
           problem: text,
           where: text,
+          files: { type: "array", items: text },
           evidence: text,
           sources: { type: "array", minItems: 1, items: text },
           impact: text,
@@ -115,12 +118,25 @@ function parseFinding(v: unknown): Finding | null {
     if (typeof value !== "string" || value.trim() === "") return null;
     fields[f] = value;
   }
+  // 変えるファイルは任意。形が違えば無いものとして扱う（直す側の check-diff が最後に止める）
+  const files =
+    Array.isArray(v.files) &&
+    v.files.every((f): f is string => typeof f === "string")
+      ? v.files.map((f) =>
+          f
+            .trim()
+            .replace(/^`|`$/g, "")
+            .replace(/\\/g, "/")
+            .replace(/^(\.\/|\/)+/, ""),
+        )
+      : [];
   return {
     title: fields.title ?? "",
     type: type as FindingType,
     priority: priority as Priority,
     problem: fields.problem ?? "",
     where: fields.where ?? "",
+    files,
     evidence: fields.evidence ?? "",
     sources,
     impact: fields.impact ?? "",
@@ -136,6 +152,9 @@ function body(f: Finding): string {
     "## どこで見つけたか",
     f.where,
     "",
+    ...(f.files.length > 0
+      ? ["## 変えるファイル", ...f.files.map((p) => `- \`${p}\``), ""]
+      : []),
     "## 根拠",
     f.evidence,
     "",
@@ -168,7 +187,11 @@ export function toIssues(
     .map((f) => ({
       title: f.title,
       body: body(f),
-      labels: labelsFor(f.type, f.priority),
+      // 仕組みのファイルは AI の修正では push できないので、夜の自動修正に選ばせず最初から人に回す
+      labels: [
+        ...labelsFor(f.type, f.priority),
+        ...(touchesProtected(f.files).length > 0 ? ["needs-human"] : []),
+      ],
     }));
 }
 

@@ -26,6 +26,7 @@ const PROTECTED_ROOT_FILES: readonly RegExp[] = [
   /^package\.json$/,
   /^package-lock\.json$/,
   /^\.npmrc$/,
+  /^\.mcp\.json$/,
   /^next\.config\.[^/]+$/,
   /^postcss\.config\.[^/]+$/,
   /^Dockerfile$/,
@@ -39,7 +40,6 @@ export const PROTECTED: readonly string[] = [
   ...PROTECTED_ROOT_FILES.map((r) => r.source),
 ];
 
-const TDD_DIRS = ["lib/", "app/", "components/", "hooks/"];
 const UI_DIRS = ["app/", "components/", "hooks/"];
 const TEST_FILE = /(^|\/)__tests__\/|\.test\.tsx?$|\.spec\.tsx?$/;
 
@@ -55,10 +55,6 @@ export function touchesUi(paths: string[]): boolean {
   return paths.some(
     (p) => UI_DIRS.some((d) => p.startsWith(d)) || p.endsWith(".css"),
   );
-}
-
-export function touchesTddDirs(paths: string[]): boolean {
-  return paths.some((p) => TDD_DIRS.some((d) => p.startsWith(d)));
 }
 
 type NumstatRow = {
@@ -94,12 +90,16 @@ export function countedLines(numstat: string): number {
 
 export type CheckResult = { ok: boolean; reasons: string[]; ui: boolean };
 
-export function checkDiff(
-  numstat: string,
-  opts: { tddGuard: boolean },
-): CheckResult {
-  const paths = parseNumstat(numstat).map((r) => r.path);
+export function checkDiff(numstat: string): CheckResult {
+  const rows = parseNumstat(numstat);
+  const paths = rows.map((r) => r.path);
   const reasons: string[] = [];
+  // 2進のファイルは行数の上限に数えられず、レビューの AI も中身を読めないので人に回す
+  const binaries = rows
+    .filter((r) => r.added === null || r.deleted === null)
+    .map((r) => r.path);
+  if (binaries.length > 0)
+    reasons.push(`2進のファイルは中身を確かめられない: ${binaries.join(", ")}`);
   const quoted = paths.filter((p) => p.startsWith('"'));
   if (quoted.length > 0)
     reasons.push(`引用されたパスは中身を確かめられない: ${quoted.join(", ")}`);
@@ -111,18 +111,11 @@ export function checkDiff(
     reasons.push(
       `差分が ${lines} 行で、上限の ${MAX_DIFF_LINES} 行を超えている`,
     );
-  if (opts.tddGuard && touchesTddDirs(paths)) {
-    reasons.push(
-      "TDD の強制（Probity）が動いていないので、lib/ app/ components/ hooks/ の変更は人に回す",
-    );
-  }
   return { ok: reasons.length === 0, reasons, ui: touchesUi(paths) };
 }
 
 function main(): void {
-  const result = checkDiff(readFileSync(0, "utf8"), {
-    tddGuard: process.argv.includes("--tdd-guard"),
-  });
+  const result = checkDiff(readFileSync(0, "utf8"));
   const out = process.env.GITHUB_OUTPUT;
   if (out !== undefined && out !== "")
     appendFileSync(out, `ui=${String(result.ui)}\n`);

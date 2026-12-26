@@ -1,0 +1,73 @@
+name: TDD Evidence
+
+on:
+  pull_request:
+
+# 自動修正の PR（auto/ ブランチ）で「変えたテストが直す前のコードでは落ち、直した後は通る」を確かめる。
+# PR の範囲で動く（キャッシュも PR の範囲）。同じリポジトリのブランチの pull_request は、
+# YAML が参照すればシークレットを受け取れるので、ここでは secrets. を参照しない。
+# AI はこの YAML を変えられない（check-diff が .github/ を止め、App に Workflows の権限が無い）。
+# base の版のスクリプトを写すのは、PR のコードが1つも動く前。
+# ci.yml に入れないのは、push 側で skip された同じ名前のチェックと並んでしまうため
+permissions:
+  contents: read
+
+concurrency:
+  group: tdd-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tdd-evidence:
+    if: startsWith(github.head_ref, 'auto/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Find merge base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # echo の引数の中で書くと、merge-base が失敗しても -e で止まらず空の BASE になる。
+        # 空だと git show が index（PR 側）の版を写してしまうので、代入を別の文にして空も拒む
+        run: |
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          test -n "$base"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+      # PR のコードが動く前に、base の版のスクリプト2本（実行側と判定側）を PR の外の同じフォルダへ写す（PR がスクリプトを書き換えても効かない）
+      - name: Copy base script
+        run: |
+          git show "${BASE:?}:scripts/automation/tdd-evidence.ts" > "$RUNNER_TEMP/tdd-evidence.ts"
+          git show "${BASE:?}:scripts/automation/tdd-evidence-judge.ts" > "$RUNNER_TEMP/tdd-evidence-judge.ts"
+      # 出力が1行も無いまま 0 で終わったら（スクリプトの入口が働かなかったら）、通ったことにせず落とす
+      - name: Plan
+        id: plan
+        run: |
+          node --no-warnings "$RUNNER_TEMP/tdd-evidence.ts" plan "$BASE"
+          grep -q '^skip=' "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        if: steps.plan.outputs.skip != 'true'
+        run: npm ci
+      # apt のミラーが一時的に 404 を返して落ちることがあるので、間を空けて3回まで試す（ci.yml と同じ）
+      - name: Install Playwright browser
+        # skip のときは npm ci もしないので、未固定の playwright を npx が取りに行かないよう両方を見る
+        if: steps.plan.outputs.skip != 'true' && steps.plan.outputs.e2e == 'true'
+        run: |
+          for i in 1 2 3; do
+            npx playwright install --with-deps chromium && exit 0
+            echo "::warning::playwright install が失敗（$i 回目）。30 秒後に試し直す"
+            sleep 30
+          done
+          exit 1
+      # 要約が書かれないまま 0 で終わったら、通ったことにせず落とす
+      - name: Check red to green
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          node --no-warnings "$RUNNER_TEMP/tdd-evidence.ts" run "$BASE"
+          grep -q '赤→緑の確認' "$GITHUB_STEP_SUMMARY"

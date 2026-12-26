@@ -121,14 +121,16 @@ jobs:
           delim="EOF_$(openssl rand -hex 16)"
           { echo "text<<$delim"; cat "$RUNNER_TEMP/prompt.md"; echo; echo "$delim"; } >> "$GITHUB_OUTPUT"
           # WebFetch を公式ドキュメントのホストだけに限るフック（リポジトリの .claude/settings.json に足して読まれる）と、
-          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり
+          # 作業ディレクトリの外（環境変数の見える /proc など）を読ませない決まり。
+          # ホーム（/home/**）を deny で塞ぐとリポジトリ（/home/runner/work/...）まで読めなくなるので、公式の
+          # blockReadsOutsideWorkingDirectories で外を塞ぎ、中の .git と実行用の _temp を個別に塞ぐ
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {"hooks":{"PreToolUse":[{"matcher":"WebFetch","hooks":[{"type":"command","command":"node --no-warnings \"$CLAUDE_PROJECT_DIR/scripts/automation/webfetch-guard.ts\""}]}]},
-           "permissions":{"deny":["Read(//proc/**)","Read(//sys/**)","Read(//etc/**)","Read(//home/**)","Read(//root/**)","Read(//tmp/**)","Read(~/**)"]}}
+           "permissions":{"blockReadsOutsideWorkingDirectories":true,"blockWritesOutsideWorkingDirectories":true,"deny":["Read(./.git/**)","Read(//home/runner/work/_temp/**)"]}}
           JSON
 
       - id: claude
-        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         env:
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         with:
@@ -145,6 +147,18 @@ jobs:
             --json-schema '${{ steps.schema.outputs.json }}'
             --allowedTools "Read(*),Grep,Glob,WebFetch,WebSearch,Bash(npm run lint),Bash(npm run typecheck)"
 
+      # ファイルを読む道具が1回でも拒否されたら、中身を見ないまま出した所見かもしれないので起票しない
+      - name: Read check
+        if: steps.claude.outputs.structured_output != ''
+        env:
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          n=$(node --no-warnings scripts/automation/usage-summary.ts --file-read-denials "$EXEC")
+          if [ "$n" != "0" ]; then
+            echo "::error::ファイルの読み取りが拒否された（$n 回）。設定を見直すまで起票しない"
+            exit 1
+          fi
+
       # 起票は公開される。所見にトークンが混ざっていたら起票せずに止める（実行は失敗になり、要約欄から人が気づく）
       - name: Secret scan
         if: steps.claude.outputs.structured_output != ''
@@ -154,7 +168,7 @@ jobs:
 
       - id: app
         if: steps.claude.outputs.structured_output != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.AUTOMATION_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
@@ -179,4 +193,10 @@ jobs:
             echo "### 巡回（$TOPIC）の使った量"
             node --no-warnings scripts/automation/usage-summary.ts --header
             node --no-warnings scripts/automation/usage-summary.ts patrol "$EXEC"
-          } >> "$GITHUB_STEP_SUMMARY"
+          } > "$RUNNER_TEMP/summary.md"
+          # 要約欄は公開される。拒否されたコマンドなどにトークンが混ざっていたら載せない
+          if node --no-warnings scripts/automation/secret-scan.ts < "$RUNNER_TEMP/summary.md" > /dev/null; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### 巡回（$TOPIC）: 要約に秘密情報らしいものがあったので載せない" >> "$GITHUB_STEP_SUMMARY"
+          fi

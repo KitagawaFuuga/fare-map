@@ -50,3 +50,4 @@
 - [0013: Dependabot の PR は毎晩確かめて資料を付け、落ちても AI に直させない](0013-dependabot-check.md)
 - [0014: Dependabot の PR のラベル外しを pull_request で動かす](0014-deps-unlabel-pull-request.md)
 - [0015: 自動修正の TDD は、CI の中の Probity をやめて、あとから「赤→緑」で確かめる](0015-tdd-evidence-instead-of-probity-in-ci.md)
+- [0016: 止める役のフックが壊れたときは、通さずに止める](0016-block-when-hooks-fail.md)

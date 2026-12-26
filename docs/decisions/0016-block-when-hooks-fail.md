@@ -25,4 +25,6 @@ Probity と `guard-shell-writes.ts` が壊れると、TDD の確認が無いま�
 
 - Claude Code v2.1.295 以降が要る。古い版では今までどおり通る見込み
 - 新しい worktree では、`npm i` を済ませるまで `Edit`・`Write` が止まる（Probity が `node_modules` にあるため）
+- フックの作業フォルダがこのリポジトリの外にあるときも、`npx --no-install probity` が見つからず、`Edit`・`Write` が止まる
+- 時間切れは既定の 600 秒のまま。フックが固まると、止まるまで最大10分待つ
 - CI の修正役はフックを全部止めているので変わらない（[0015](0015-tdd-evidence-instead-of-probity-in-ci.md)）。巡回の Bash（`npm run lint`・`typecheck`）は、見張りが壊れると止まる

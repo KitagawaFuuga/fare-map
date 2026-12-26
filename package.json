@@ -42,7 +42,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
-    "@lhci/cli": "0.16.1",
+    "@lhci/cli": "0.17.0",
     "@nizos/probity": "^1.10.1",
     "@playwright/test": "^1.65.1",
     "@stryker-mutator/core": "10.1.1",

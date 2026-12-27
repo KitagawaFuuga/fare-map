@@ -51,3 +51,4 @@
 - [0014: Dependabot の PR のラベル外しを pull_request で動かす](0014-deps-unlabel-pull-request.md)
 - [0015: 自動修正の TDD は、CI の中の Probity をやめて、あとから「赤→緑」で確かめる](0015-tdd-evidence-instead-of-probity-in-ci.md)
 - [0016: 止める役のフックが壊れたときは、通さずに止める](0016-block-when-hooks-fail.md)
+- [0017: 出発駅の欄は combobox にし、候補の一覧はボタンの並びのまま残す](0017-combobox-with-button-list.md)

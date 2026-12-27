@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { StationSuggestion } from "@/lib/server/api-service";
 
 export interface SearchPanelProps {
@@ -22,6 +22,8 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
   const requestIdRef = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const listId = useId();
+  const expanded = open && suggestions.length > 0;
 
   // 候補のボタン間を矢印キーで移動する。選ぶのは Enter（フォーカスしたボタンの
   // 既定の動作）。先頭で上を押すと入力欄に戻り、Escape で候補を閉じる
@@ -80,10 +82,11 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
         const body = (await res.json()) as { stations: StationSuggestion[] };
         if (requestId !== requestIdRef.current) return;
         setSuggestions(body.stations);
+        // 候補が出たときも読み上げで伝える。伝えないと、一覧が開いたことに気づけない
         setNotice(
           body.stations.length === 0
             ? `「${query.trim()}」に当てはまる駅はありません`
-            : "",
+            : `候補が${body.stations.length}件あります。下矢印キーで選べます`,
         );
         setOpen(true);
       } catch {
@@ -100,6 +103,12 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
         <input
           type="text"
           aria-label="出発駅"
+          // 入力補完（combobox）として読み上げに伝える。開閉の状態と、開く一覧を示す（WCAG 4.1.2）。
+          // 一覧は検索パネルが2箇所（サイドバーとボトムシート）にあるので useId で id を分ける
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={expanded}
+          aria-controls={listId}
           placeholder={selected?.name ?? "駅名を入力"}
           onChange={(e) => setQuery(e.target.value)}
           onFocus={() => setOpen(suggestions.length > 0)}
@@ -116,8 +125,10 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
         />
         <span className="text-lg">から</span>
       </div>
-      {open && suggestions.length > 0 && (
+      {expanded && (
         <ul
+          id={listId}
+          aria-label="出発駅の候補"
           ref={listRef}
           onKeyDown={onListKeyDown}
           className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded border border-gray-200 bg-white shadow"
@@ -146,9 +157,16 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
       )}
       {/* 読み上げにも伝える。live region は文が入る前から置いておかないと読まれないことがある。
           role="status" は検索結果の件数（app/page.tsx）が使っているので、ここは aria-live だけ */}
+      {/* 候補の件数は見れば分かるので、読み上げ専用にする（0件・失敗の文だけ画面に出す） */}
       <p
         aria-live="polite"
-        className={notice ? "mt-1 text-sm text-gray-600" : undefined}
+        className={
+          suggestions.length > 0
+            ? "sr-only"
+            : notice
+              ? "mt-1 text-sm text-gray-600"
+              : undefined
+        }
       >
         {notice}
       </p>

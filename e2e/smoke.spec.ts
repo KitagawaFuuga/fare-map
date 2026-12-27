@@ -249,7 +249,7 @@ test("検索ボタンは運賃の色と同じ系統の茶で塗られる", async
     name: "検索",
     exact: true,
   });
-  // #a54700（BRACKET_COLORS[3]）。白文字とのコントラストは 4.5:1 を超える
+  // #a54700（運賃の段階の色と同じ系統の茶。段階の色そのものではない）。白文字とのコントラストは 4.5:1 を超える
   await expect(button).toHaveCSS("background-color", "rgb(165, 71, 0)");
 });
 

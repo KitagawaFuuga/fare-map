@@ -178,9 +178,10 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   main().catch((e: unknown) => {
-    // 見張りの不具合で作業を止めない。理由は stderr に出す
+    // 見張りが壊れたら 1 で終わり、settings.json の onFailure: "block" に止めさせる（決定 0016）
     process.stderr.write(
       `guard-shell-writes: ${e instanceof Error ? e.message : String(e)}\n`,
     );
+    process.exitCode = 1;
   });
 }

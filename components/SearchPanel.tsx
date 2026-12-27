@@ -168,7 +168,8 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
               : undefined
         }
       >
-        {notice}
+        {/* 閉じた一覧は入力欄の↓では開かないので、「下矢印キーで選べます」は開いている間だけ置く */}
+        {suggestions.length > 0 && !open ? "" : notice}
       </p>
       {selected && (
         <p className="mt-1 text-sm text-gray-600">選択中: {selected.name}</p>

@@ -127,6 +127,32 @@ test("出発駅の欄は combobox として、候補の開閉と候補が出た�
 
   await input.press("Escape");
   await expect(input).toHaveAttribute("aria-expanded", "false");
+  // 閉じた後は入力欄の↓では選べないので、「下矢印キーで選べます」を残さない
+  await expect(panel.locator('[aria-live="polite"]')).not.toHaveText(
+    /下矢印キー/,
+  );
+});
+
+test("出発駅の候補が0件のときは、一覧を開いたことにしない", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "chromium",
+    "検索の手順はデスクトップのサイドバーで組んでいる",
+  );
+  await stubTiles(page);
+  await page.route("**/api/stations?**", (route) =>
+    route.fulfill({ json: { stations: [] } }),
+  );
+  await page.goto("/");
+
+  const panel = page.locator("aside");
+  const input = panel.getByRole("combobox", { name: "出発駅" });
+  await input.fill("該当なし");
+  await expect(panel.locator('[aria-live="polite"]')).toHaveText(
+    "「該当なし」に当てはまる駅はありません",
+  );
+  await expect(input).toHaveAttribute("aria-expanded", "false");
 });
 
 test("無いページの案内に、重いアクセシビリティの違反が無い", async ({

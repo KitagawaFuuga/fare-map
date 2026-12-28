@@ -18,7 +18,7 @@ describe("brackets", () => {
   it("色は段階数 + 1 個ある", () => {
     expect(BRACKET_COLORS).toHaveLength(BRACKETS.length + 1);
   });
-  it("運賃が高い段階ほど色が暗い（順序のある量なので、虹色ではなく1色の濃淡で表す）", () => {
+  it("運賃が高い段階ほど色が暗い（順序のある量なので、色相が変わっても明るさは一方向に下げる）", () => {
     // sRGB の相対輝度（WCAG の定義）
     const luminance = (hex: string): number => {
       const [r, g, b] = [1, 3, 5].map((i) => {

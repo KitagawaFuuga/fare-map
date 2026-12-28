@@ -242,14 +242,14 @@ test("予算のスライダーは文の途中に挟まらず、文の下に置�
   expect(slider!.y).toBeGreaterThan(sentenceEnd!.y + sentenceEnd!.height);
 });
 
-test("検索ボタンは運賃の色と同じ系統の茶で塗られる", async ({ page }) => {
+test("検索ボタンはロゴと同じ系統の茶で塗られる", async ({ page }) => {
   await stubTiles(page);
   await page.goto("/");
   const button = sidebar(page).getByRole("button", {
     name: "検索",
     exact: true,
   });
-  // #a54700（運賃の段階の色と同じ系統の茶。段階の色そのものではない）。白文字とのコントラストは 4.5:1 を超える
+  // #a54700（ロゴと同じ系統の茶。運賃の段階の色とは別）。白文字とのコントラストは 4.5:1 を超える
   await expect(button).toHaveCSS("background-color", "rgb(165, 71, 0)");
 });
 

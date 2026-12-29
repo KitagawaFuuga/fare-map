@@ -240,4 +240,23 @@ test.describe("エラーとキーボード操作", () => {
       panel.getByText("選択中: 新宿", { exact: true }),
     ).toBeVisible();
   });
+
+  test("候補に矢印キーで移ったあと Escape を1回押すと、一覧が閉じて入力欄に戻る", async ({
+    page,
+  }) => {
+    // 入力欄に戻したときの onFocus が、閉じた一覧をすぐ開き直していた
+    await stubTiles(page);
+    await page.goto("/");
+    const input = sidebar(page).getByRole("combobox", { name: "出発駅" });
+    await input.fill("新宿");
+    await expect(input).toHaveAttribute("aria-expanded", "true");
+
+    await input.press("ArrowDown");
+    await expect(input).not.toBeFocused(); // 候補の1件目へ移っている
+    await page.keyboard.press("Escape");
+
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute("aria-expanded", "false");
+    await expect(input).toHaveValue("新宿");
+  });
 });

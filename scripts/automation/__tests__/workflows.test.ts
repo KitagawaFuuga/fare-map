@@ -336,6 +336,13 @@ describe("デプロイは保存した鍵なしで Azure に入る（OIDC）", ()
     expect(on).toMatch(/^ {4}branches: \[main\]$/m);
   });
 
+  // environment の main 限定と二重の守り
+  it("deploy ジョブは main でだけ動く", () => {
+    expect(jobBlock(deploy, "deploy")).toMatch(
+      /^ {4}if: github\.ref == 'refs\/heads\/main'$/m,
+    );
+  });
+
   it("azure/login に ID を3つ渡す", () => {
     const login = stepsOf(jobBlock(deploy, "deploy")).filter((s) =>
       s.includes("uses: azure/login@"),

@@ -26,12 +26,14 @@ Microsoft はこの方式を「Not recommended」と書いている
 
 - `AZURE_CLIENT_ID`・`AZURE_TENANT_ID`・`AZURE_SUBSCRIPTION_ID`（鍵ではなく ID）を environment `production` に置く。
   [azure-oidc.md](../azure-oidc.md) の設定を、merge の前に済ませる
-- 切り替えて最初のデプロイが通るまで、古い鍵（`AZURE_CREDENTIALS` と Azure 側のサービス プリンシパル）は残す。通ったら両方消す。
-  だめなら、この変更を戻せば前の形でデプロイできる
+- 切り替えて最初のデプロイが通るまで、古い鍵（`AZURE_CREDENTIALS` と Azure 側のサービス プリンシパル）は残す。
+  その間は、この変更を戻せば前の形でデプロイできる。版の停止まで確かめてから消す（[azure-oidc.md](../azure-oidc.md) の「確かめる」「前の鍵を消す」）。
+  消した後に戻すには、鍵の作り直しも要る
 - ログインや権限で落ちても、利用者は前の版のまま（[0003](0003-verify-before-traffic.md)）。ただし切り替え（Promote）の後の片付けで落ちたときは、新しい版が本番になっている
 - deploy ジョブは `npm ci` と Playwright も動かすので、依存の部品が悪意のあるものに変わると、同じジョブの中から証明書を頼める。
   鍵の形でも、ログインの後の手順からは同じことができた。版は lockfile、部品はハッシュで固定して減らしている（[0006](0006-supply-chain-hardening.md)）
-- Docker Hub のトークンは残る（鍵なしで入る方法は Team・Business などの組織向けで、個人アカウントでは使えない）
+- GitHub の Deployments にデプロイの記録が残るようになる。切り替え（Promote）の後の手順で落ちると、本番は新しい版でも記録は失敗になる
+- Docker Hub のトークンは残る（Docker の OIDC 接続は、Team・Business などの組織向けの契約が要る）
 
 ### AI の判断（ユーザーが選んでいないもの）
 
@@ -40,4 +42,4 @@ Microsoft はこの方式を「Not recommended」と書いている
   `id-token: write` と environment が deploy ジョブにしか無いことは `workflows.test.ts` が見る
 - Azure 側の ID は、いまのサービス プリンシパルを使い回さず、ユーザー割り当てマネージド ID を新しく作る。パスワードを持てず、前の形にも戻せる
 - ロールは Contributor（リソースグループのほぼ全部）から、コンテナー アプリだけを扱う Container Apps Contributor に狭める。
-  meeting-station で確かめたのはアプリの更新まで。流れの切り替え・ラベル・版の停止は、fare-map の最初のデプロイで確かめる
+  meeting-station で確かめたのはアプリの更新まで。流れの切り替え・ラベル・版の停止は、ロールの定義と az のソースでは足りる。実際に通るかは、fare-map の最初のデプロイで確かめる

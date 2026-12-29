@@ -50,13 +50,29 @@ gh secret set AZURE_SUBSCRIPTION_ID --repo $repo --env production --body (az acc
 
 ## 確かめる
 
-Actions の画面から「Deploy to Azure Container Apps」を手動で動かし、「Login to Azure」と「Update Azure Container App」が通ること。
+`deploy.yml` を変えて main に入れると、デプロイが自動で始まる。次の手順が全部通ること。
 
-- 手順2で「プロバイダーが登録されていない」と出たら: `az provider register -n Microsoft.ManagedIdentity --wait`
+- Login to Azure
+- Pin traffic to the serving revision → Create candidate revision → Promote candidate
+- Deactivate previous revision。**失敗してもデプロイは成功の表示になる**ので、この手順にエラーが出ていないことと、
+  動いている版が1つだけであることを `az containerapp revision list -n fare-map -g fare-map-rg -o table` で確かめる
+
+落ちたときの見方:
+
+- 手順2で「プロバイダーが登録されていない」: `az provider register -n Microsoft.ManagedIdentity --wait`
 - ログインで「No matching federated identity record found」: 登録した直後は反映待ちでも出るので、まず数分待ってもう一度動かす。それでも出るなら、エラー文の subject と手順4で登録したものを見比べる
-- 更新で「AuthorizationFailed」: 手順3の割り当てが届いていない。数分待ってもう一度動かす。まだ出るなら、エラー文の action 名を見てロールを見直す
+- Pin で「The containerapp 'fare-map' does not exist」、またはどこかで「AuthorizationFailed」: アプリが消えたのではなく、手順3の割り当てが届いていない。
+  反映には最大10分かかるので、待ってもう一度動かす。まだ出るなら、エラー文の action 名を見てロールを見直す
+
+## 前の鍵を消す
+
+上の確認が全部済んでから行う。消した後に前の形へ戻すには、鍵の作り直しも要る。
+
+1. `gh secret delete AZURE_CREDENTIALS --repo KitagawaFuuga/fare-map`
+2. 前のサービス プリンシパルの、`fare-map-rg` への Contributor の割り当てを消す（`az role assignment list -g fare-map-rg -o table` で探す）
+3. そのアプリ登録を消す（`az ad app delete --id <アプリの ID>`）
 
 ## やめる・作り直す
 
-`az identity delete --name $id --resource-group $rg` で、GitHub から Azure に入れなくなる。
-取り替えの必要な鍵は無い。
+先に `fare-map-deploy` のロールの割り当てを消し、そのあと `az identity delete --name fare-map-deploy --resource-group fare-map-rg` を実行する
+（逆にすると、持ち主のいない割り当てが残る）。これで GitHub から Azure に入れなくなる。取り替えの必要な鍵は無い。

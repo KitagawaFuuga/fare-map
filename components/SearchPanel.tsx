@@ -48,8 +48,9 @@ export default function SearchPanel({ selected, onSelect }: SearchPanelProps) {
       e.preventDefault();
       focusSuggestion(current - 1);
     } else if (e.key === "Escape") {
-      setOpen(false);
+      // 入力欄に戻すと onFocus が一覧を開くので、閉じるのは戻した後にする
       inputRef.current?.focus();
+      setOpen(false);
     }
   };
 

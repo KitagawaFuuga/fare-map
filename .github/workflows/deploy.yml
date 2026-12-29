@@ -15,7 +15,7 @@ concurrency:
   # 残りうる。後から来た実行は待たせて、前の実行を最後まで走らせる。
   cancel-in-progress: false
 
-# GITHUB_TOKEN は読み取りだけにする。Docker Hub と Azure へは Secrets の認証情報で入るので、
+# GITHUB_TOKEN は読み取りだけにする。Docker Hub へは Secrets、Azure へは deploy ジョブの OIDC で入るので、
 # トークンの書き込み権限は要らない。部品はコミットハッシュで固定する（docs/decisions/0006）
 permissions:
   contents: read
@@ -71,6 +71,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # Azure 側は「この environment のジョブ」だけを信用している。外すとログインできない（docs/decisions/0018）
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # Azure に見せる使い捨ての証明書を GitHub に発行してもらう
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -157,7 +162,10 @@ jobs:
       - name: Login to Azure
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          # どれも ID で、鍵ではない。environment production の Secrets に置く
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       # ここから下は、新しい版を利用者に流さずに起動して確かめ、通ったときだけ
       # 切り替える（docs/decisions/0003-verify-before-traffic.md）。

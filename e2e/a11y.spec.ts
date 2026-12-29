@@ -95,6 +95,66 @@ test("検索結果を出した画面に、重いアクセシビリティの違�
   await checkA11y(page, testInfo, "results");
 });
 
+// axe は役割や状態の「欠落」を見つけられない。入力補完として振る舞う欄が、読み上げにも
+// 入力補完（combobox）として伝わり、候補が開いたことと、どの一覧を開いたかが分かることをここで確かめる
+// （WCAG 4.1.2）。候補が出たことも、0件や失敗のときと同じく aria-live で伝える
+test("出発駅の欄は combobox として、候補の開閉と候補が出たことが読み上げに伝わる", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "chromium",
+    "検索の手順はデスクトップのサイドバーで組んでいる",
+  );
+  await stubTiles(page);
+  await page.goto("/");
+
+  const panel = page.locator("aside");
+  const input = panel.getByRole("combobox", { name: "出発駅" });
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  await expect(input).toHaveAttribute("aria-autocomplete", "list");
+
+  await input.fill("新宿");
+  await expect(input).toHaveAttribute("aria-expanded", "true");
+  const listId = await input.getAttribute("aria-controls");
+  expect(listId).toBeTruthy();
+  const list = page.locator(`[id="${listId}"]`);
+  await expect(
+    list.getByRole("button", { name: /^新宿/ }).first(),
+  ).toBeVisible();
+  await expect(panel.locator('[aria-live="polite"]')).toHaveText(
+    /候補が\d+件あります/,
+  );
+
+  await input.press("Escape");
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+  // 閉じた後は入力欄の↓では選べないので、「下矢印キーで選べます」を残さない
+  await expect(panel.locator('[aria-live="polite"]')).not.toHaveText(
+    /下矢印キー/,
+  );
+});
+
+test("出発駅の候補が0件のときは、一覧を開いたことにしない", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "chromium",
+    "検索の手順はデスクトップのサイドバーで組んでいる",
+  );
+  await stubTiles(page);
+  await page.route("**/api/stations?**", (route) =>
+    route.fulfill({ json: { stations: [] } }),
+  );
+  await page.goto("/");
+
+  const panel = page.locator("aside");
+  const input = panel.getByRole("combobox", { name: "出発駅" });
+  await input.fill("該当なし");
+  await expect(panel.locator('[aria-live="polite"]')).toHaveText(
+    "「該当なし」に当てはまる駅はありません",
+  );
+  await expect(input).toHaveAttribute("aria-expanded", "false");
+});
+
 test("無いページの案内に、重いアクセシビリティの違反が無い", async ({
   page,
 }, testInfo) => {

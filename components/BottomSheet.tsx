@@ -7,7 +7,8 @@ import { sheetNext, type SheetState } from "@/lib/sheet";
 // 高さ3段階を state で切り替え、上下スワイプかつまみのタップで遷移する。
 const HEIGHT: Record<SheetState, string> = {
   collapsed: "h-14",
-  half: "h-72",
+  // 308px。検索が0件のときの文が、スクロールしなくても画面の中に見える高さ（e2e/mobile.spec.ts）
+  half: "h-77",
   full: "h-[80dvh]",
 };
 

@@ -219,9 +219,21 @@ test.describe("ボトムシート", () => {
 
 test.describe("シートのつまみ", () => {
   // 見た目の棒は高さ 6px。押せる範囲も同じだと、指では押しにくい。
-  // WCAG 2.5.8 の 24px では足りず、Apple HIG は 44×44pt、Material Design 3 は 48×48dp を求める。
+  // WCAG 2.5.8（AA）の 24px は満たしていたが、Apple HIG は 44×44pt、Material Design 3 は 48×48dp を勧める
+  test("押せる範囲は、指で押せる大きさ（縦横 48px 以上）がある", async ({
+    page,
+  }) => {
+    await stubTiles(page);
+    await page.goto("/");
+    const handle = sheet(page).getByRole("button", { name: "シートを開閉" });
+    const box = await handle.boundingBox();
+    if (!box) throw new Error("つまみが描画されていない");
+    expect(box.height).toBeGreaterThanOrEqual(48);
+    expect(box.width).toBeGreaterThanOrEqual(48);
+  });
+
   // 畳むと開き直す手段がつまみと上スワイプしかないので、畳んだシートの中に収まっていることも確かめる
-  test("押せる範囲は、指で押せる大きさ（縦横 48px 以上）があり、畳んでもシートからはみ出さない", async ({
+  test("畳んでも、押せる範囲は縮まず、シートからはみ出さない", async ({
     page,
     browserName,
   }) => {
@@ -230,10 +242,6 @@ test.describe("シートのつまみ", () => {
     await page.goto("/");
     const target = sheet(page);
     const handle = target.getByRole("button", { name: "シートを開閉" });
-    const box = await handle.boundingBox();
-    if (!box) throw new Error("つまみが描画されていない");
-    expect(box.height).toBeGreaterThanOrEqual(48);
-    expect(box.width).toBeGreaterThanOrEqual(48);
 
     await swipe(target, 100); // half → collapsed
     await expect(handle).toHaveAttribute("aria-expanded", "false");

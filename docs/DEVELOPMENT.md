@@ -70,7 +70,8 @@ docs/         このメモ、設計判断、テストの記録
 |------|----------|------|
 | `EKISPERT_API_KEY` | `.env` / Container App | 駅すぱあと API。無ければ経路リンクが Google Maps になる（任意） |
 | `RATE_LIMIT_CAPACITY`、`REACHABLE_CACHE_ENTRIES` | `.env` / Container App | レート制限と結果キャッシュ。既定値は `.env.example` |
-| `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN`、`AZURE_CREDENTIALS` | GitHub Secrets | デプロイ |
+| `DOCKERHUB_USERNAME`、`DOCKERHUB_TOKEN` | GitHub Secrets | デプロイ |
+| `AZURE_CLIENT_ID`、`AZURE_TENANT_ID`、`AZURE_SUBSCRIPTION_ID` | GitHub の environment `production` の Secrets | デプロイ。鍵ではなく ID（Azure へは OIDC で入る。[0018](decisions/0018-azure-oidc.md)） |
 | `CLAUDE_CODE_OAUTH_TOKEN`、`AUTOMATION_APP_CLIENT_ID`、`AUTOMATION_APP_PRIVATE_KEY` | GitHub Secrets | 自動化（Claude のサブスク、書き込み用の GitHub App） |
 | `AUTOMATION_APP_SLUG`、`AUTOMATION_MODEL`、`AUTOMATION_PATROL_ENABLED`、`AUTOMATION_FIX_ENABLED`、`AUTOMATION_DEPS_ENABLED` | GitHub Variables | 自動化の設定と止め方（[docs/automation.md](automation.md)） |
 

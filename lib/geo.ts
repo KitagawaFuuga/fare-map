@@ -27,5 +27,6 @@ export function haversineKm(a: LatLng, b: LatLng): number {
   const h =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
+  // ほぼ裏側どうしの2点では丸めで h が 1 をわずかに超え、asin が NaN を返すので 1 で頭打ちにする
+  return 2 * R * Math.asin(Math.sqrt(Math.min(h, 1)));
 }

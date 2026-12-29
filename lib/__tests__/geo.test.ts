@@ -18,6 +18,20 @@ describe("haversineKm", () => {
     expect(haversineKm({ lat: 0, lng: 0 }, b)).toBeCloseTo(km, 3);
   });
 
+  // 丸めで h が 1 をわずかに超え、Math.asin が NaN を返していた組（ほぼ裏側どうし）
+  it.each([
+    [
+      { lat: 61.452375054359436, lng: -12.111268043518066 },
+      { lat: -61.45237472741902, lng: 167.88873164237057 },
+    ],
+    [
+      { lat: -59.58514451980591, lng: -106.26597762107849 },
+      { lat: 59.58514471512014, lng: 73.73402213238096 },
+    ],
+  ])("ほぼ裏側どうしの2点 %o と %o は NaN にならず半周を返す", (a, b) => {
+    expect(haversineKm(a, b)).toBeCloseTo(20015.087, 0);
+  });
+
   it("同一点は 0 を返す", () => {
     const p = { lat: 35, lng: 139 };
     expect(haversineKm(p, p)).toBe(0);

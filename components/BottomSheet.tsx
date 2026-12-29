@@ -39,19 +39,21 @@ export default function BottomSheet({
         touchStartY.current = null;
       }}
     >
-      {/* 見た目の棒（高さ 6px）より押せる範囲を広く取る。棒だけだと指では押しにくい */}
+      {/* 見た目の棒（高さ 6px）より押せる範囲を広く取る。棒だけだと指では押しにくい。
+          高さ 48px（h-12）は Apple HIG の 44pt と Material Design 3 の 48dp を満たし、
+          畳んだシート（h-14 = 56px）にも収まる */}
       <button
         type="button"
         aria-label="シートを開閉"
         aria-expanded={state !== "collapsed"}
-        className="mx-auto mt-1 flex h-6 w-16 items-center justify-center"
+        className="mx-auto flex h-12 w-16 items-center justify-center"
         onClick={() =>
           onStateChange(sheetNext(state, state === "full" ? "down" : "up"))
         }
       >
         <span className="block h-1.5 w-10 rounded-full bg-gray-300" />
       </button>
-      <div className="h-[calc(100%-1.75rem)] overflow-y-auto px-4 pb-4 pt-2">
+      <div className="h-[calc(100%-3rem)] overflow-y-auto px-4 pb-4 pt-2">
         {children}
       </div>
     </div>

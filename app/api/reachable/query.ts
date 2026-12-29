@@ -14,11 +14,15 @@ export const querySchema = z.object({
 export const QUERY_ERROR = `from と budget(${MIN_BUDGET}〜${MAX_BUDGET}) を指定`;
 
 // Next.js 15 で NextRequest.ip が削除されたので、プロキシのヘッダから取る。
-// x-forwarded-for は "client, proxy1, proxy2" の順に積まれるため先頭を使う。
-// 末尾を使うとプロキシの IP で数えることになり、全クライアントが 1 バケットを
-// 共有してしまう。
+// x-forwarded-for の先頭はクライアントが送った値がそのまま残るので偽れる。
+// 配信先の Azure Container Apps では、信頼する前段のプロキシ（1段）が
+// 末尾に接続元の IP を足すので、末尾を使う（MDN: X-Forwarded-For）。
 export function clientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const forwarded = req.headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .at(-1)
+    ?.trim();
   if (forwarded) return forwarded;
   return req.headers.get("x-real-ip")?.trim() || "unknown";
 }

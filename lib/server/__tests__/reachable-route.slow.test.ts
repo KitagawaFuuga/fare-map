@@ -39,14 +39,15 @@ describe("GET /api/reachable のレート制限", () => {
     expect((await call(query, "203.0.113.2")).status).toBe(200);
   });
 
-  it("x-forwarded-for が複数ある場合は先頭のクライアント IP で数える", async () => {
+  it("x-forwarded-for の先頭を偽っても、末尾（前段のプロキシが足した接続元）で数える", async () => {
+    // 先頭はクライアントが送ったヘッダがそのまま残るので自由に偽れる。
+    // Azure Container Apps の前段プロキシは末尾に接続元の IP を足すので、末尾は偽れない。
     const query = `from=${SHINJUKU}&budget=200`;
-    const ip = "203.0.113.3, 10.0.0.1, 10.0.0.2";
+    const real = "198.51.100.3";
     for (let i = 0; i < RATE_LIMIT_CAPACITY; i++) {
-      expect((await call(query, ip)).status).toBe(200);
+      expect((await call(query, `192.0.2.${i}, ${real}`)).status).toBe(200);
     }
-    // 末尾のプロキシ IP で数えていると、別クライアントを装っても弾かれない
-    expect((await call(query, "203.0.113.3, 10.0.0.9")).status).toBe(429);
+    expect((await call(query, `192.0.2.250, ${real}`)).status).toBe(429);
   });
 
   it("不正な入力でもトークンを消費し、枯渇後は 400 ではなく 429 を返す", async () => {

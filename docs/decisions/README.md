@@ -52,4 +52,5 @@
 - [0015: 自動修正の TDD は、CI の中の Probity をやめて、あとから「赤→緑」で確かめる](0015-tdd-evidence-instead-of-probity-in-ci.md)
 - [0016: 止める役のフックが壊れたときは、通さずに止める](0016-block-when-hooks-fail.md)
 - [0017: 運賃の段階の色を、橙から濃い紫へ色相も変わる7色にする](0017-bracket-colors-contrast.md)
-- [0018: スマホのシートのつまみの押せる範囲を、高さ 48px にして畳んだシートに収める](0018-sheet-handle-target-size.md)
+- [0018: Azure へのログインを、保存した鍵から OIDC に変える](0018-azure-oidc.md)
+- [0020: スマホのシートのつまみの押せる範囲を、高さ 48px にして畳んだシートに収める](0020-sheet-handle-target-size.md)

@@ -223,7 +223,7 @@ test("文の形の入力欄には見出しを重ねず、入力欄の名前は�
   const panel = sidebar(page);
   await expect(panel.getByText("出発駅", { exact: true })).toHaveCount(0);
   await expect(panel.getByText(/^予算: /)).toHaveCount(0);
-  await expect(panel.getByRole("textbox", { name: "出発駅" })).toBeVisible();
+  await expect(panel.getByRole("combobox", { name: "出発駅" })).toBeVisible();
   await expect(
     panel.getByRole("spinbutton", { name: "予算（円）" }),
   ).toBeVisible();

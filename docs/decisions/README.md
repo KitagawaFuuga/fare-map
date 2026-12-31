@@ -55,3 +55,4 @@
 - [0018: Azure へのログインを、保存した鍵から OIDC に変える](0018-azure-oidc.md)
 - [0019: 出発駅の欄は combobox にし、候補の一覧はボタンの並びのまま残す](0019-combobox-with-button-list.md)
 - [0020: スマホのシートのつまみの押せる範囲を、高さ 48px にして畳んだシートに収める](0020-sheet-handle-target-size.md)
+- [0021: effect や地図のイベントから最新の props を読むときは useEffectEvent を使う](0021-use-effect-event-for-latest-props.md)

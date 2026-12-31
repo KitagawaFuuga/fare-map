@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import { MAX_BUDGET, MIN_BUDGET } from "@/lib/budget";
 
 export interface BudgetInputProps {
@@ -27,14 +27,14 @@ export default function BudgetInput({
   // 動き出した時点で、どちらかの欄が初期値と違えば、打たれた値として親に渡す。
   // 下の「そろえる」effect より先に置く（先に読まないと、初期値で上書きしてしまう）
   const initialRef = useRef(value);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
+  // effect の中から最新の onChange を呼ぶ。描画中に ref へ入れると、捨てられた描画の値が残る
+  const reportTyped = useEffectEvent((typed: number) => onChange(typed));
   useEffect(() => {
     for (const el of [numberRef.current, rangeRef.current]) {
       if (!el || el.value === "") continue;
       const typed = Number(el.value);
       if (typed !== initialRef.current) {
-        onChangeRef.current(typed);
+        reportTyped(typed);
         return;
       }
     }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { FeatureCollection, Point } from "geojson";
 import {
   Map as MapLibreMap,
@@ -122,10 +122,7 @@ interface PopupStation {
 // 吹き出しの中身。地図の円を押したときと、一覧の駅を押したときで共通。
 // innerHTML ではなく createElement + textContent で組む。駅名は外部データ由来なので、
 // HTML として解釈させない。
-function buildPopupContent(
-  p: PopupStation,
-  fromNameRef: RefObject<string | null>,
-): HTMLElement {
+function buildPopupContent(p: PopupStation, from: string | null): HTMLElement {
   const el = document.createElement("div");
   const nameEl = document.createElement("strong");
   nameEl.textContent = p.name;
@@ -147,7 +144,6 @@ function buildPopupContent(
   // 普通のリンクにする。API が乗換案内のページへ転送する（app/api/route-url/route.ts）。
   // 押してから API を待って window.open すると、ポップアップの遮断に当たり、
   // href が無いとキーボードで辿れない
-  const from = fromNameRef.current;
   if (!from) return el;
   const a = document.createElement("a");
   a.textContent = "経路を見る";
@@ -203,33 +199,30 @@ export default function MapView({
   const selectedRef = useRef<Marker | null>(null);
   const originMarkerRef = useRef<Marker | null>(null);
   // 地図の初期化 useEffect は [] で1度きり。その中で登録するイベントハンドラは
-  // 最初の props を閉じ込めてしまうため、最新値を ref 経由で参照する。
+  // 最初の props を閉じ込めてしまうため、最新値は useEffectEvent 経由で読む。
   // 依存配列に入れて作り直すと、地図ごと再生成されて表示が飛ぶ。
-  const fromNameRef = useRef(origin?.name ?? null);
-  fromNameRef.current = origin?.name ?? null;
+  // 描画中に ref へ入れない（並行描画で捨てられた描画の props が残る）。
+  //
   // 地図の load より先に検索結果が届くと、下の setData はソースが無くて空振りする。
-  // load でソースを作るときに最新の結果を入れられるよう、ref にも持っておく
-  const stationsRef = useRef(stations);
-  stationsRef.current = stations;
+  // load でソースを作るときは、その時点で確定している最新の結果を入れる
+  const latestStations = useEffectEvent(() => stations);
 
   // 駅を選んだ状態にする: 吹き出しを開き、円に選択中の印を重ねる
-  const select = (
-    map: MapLibreMap,
-    lngLat: [number, number],
-    p: PopupStation,
-  ) => {
-    popupRef.current?.remove();
-    popupRef.current = new Popup()
-      .setLngLat(lngLat)
-      .setDOMContent(buildPopupContent(p, fromNameRef))
-      .addTo(map);
-    selectedRef.current?.remove();
-    selectedRef.current = new Marker({ element: buildSelectedElement(p.name) })
-      .setLngLat(lngLat)
-      .addTo(map);
-  };
-  const selectRef = useRef(select);
-  selectRef.current = select;
+  const select = useEffectEvent(
+    (map: MapLibreMap, lngLat: [number, number], p: PopupStation) => {
+      popupRef.current?.remove();
+      popupRef.current = new Popup()
+        .setLngLat(lngLat)
+        .setDOMContent(buildPopupContent(p, origin?.name ?? null))
+        .addTo(map);
+      selectedRef.current?.remove();
+      selectedRef.current = new Marker({
+        element: buildSelectedElement(p.name),
+      })
+        .setLngLat(lngLat)
+        .addTo(map);
+    },
+  );
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -267,7 +260,7 @@ export default function MapView({
       loaded = true;
       map.addSource(SOURCE_ID, {
         type: "geojson",
-        data: toGeoJson(stationsRef.current),
+        data: toGeoJson(latestStations()),
       });
       map.addLayer({
         id: LAYER_ID,
@@ -289,7 +282,7 @@ export default function MapView({
           number,
           number,
         ];
-        selectRef.current(map, [lng, lat], f.properties as PopupStation);
+        select(map, [lng, lat], f.properties as PopupStation);
       });
     });
 
@@ -332,16 +325,16 @@ export default function MapView({
     const map = mapRef.current;
     if (!focus || !map) return;
     map.flyTo({ center: [focus.lng, focus.lat], zoom: 12 });
-    selectRef.current(map, [focus.lng, focus.lat], focus);
+    select(map, [focus.lng, focus.lat], focus);
   }, [focus]);
 
   // 新しい検索結果が届いたら、前の結果で選んでいた駅の印と吹き出しを消し、
-  // 到達駅が全部入るように寄せる。stations は ref から読む（依存に入れると、
+  // 到達駅が全部入るように寄せる。stations は useEffectEvent で読む（依存に入れると、
   // 徒歩の印の差し替えでも寄せ直してしまう）
   useEffect(() => {
     popupRef.current?.remove();
     selectedRef.current?.remove();
-    const bounds = boundsOf(stationsRef.current);
+    const bounds = boundsOf(latestStations());
     if (bounds) mapRef.current?.fitBounds(bounds, { padding: 60, maxZoom: 13 });
   }, [resultKey]);
 

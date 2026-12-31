@@ -40,14 +40,15 @@ describe("GET /api/reachable のレート制限", () => {
   });
 
   it("x-forwarded-for の先頭を偽っても、末尾（前段のプロキシが足した接続元）で数える", async () => {
-    // 先頭はクライアントが送ったヘッダがそのまま残るので自由に偽れる。
+    // 末尾より前はクライアントが送ったヘッダがそのまま残るので、いくつでも自由に偽れる。
     // Azure Container Apps の前段プロキシは末尾に接続元の IP を足すので、末尾は偽れない。
+    // 値を3つにするのは、「左から2番目」で数える誤りも落とすため
     const query = `from=${SHINJUKU}&budget=200`;
-    const real = "198.51.100.3";
+    const spoofed = (i: number) => `192.0.2.${i}, 10.0.0.${i}, 198.51.100.3`;
     for (let i = 0; i < RATE_LIMIT_CAPACITY; i++) {
-      expect((await call(query, `192.0.2.${i}, ${real}`)).status).toBe(200);
+      expect((await call(query, spoofed(i))).status).toBe(200);
     }
-    expect((await call(query, `192.0.2.250, ${real}`)).status).toBe(429);
+    expect((await call(query, spoofed(250))).status).toBe(429);
   });
 
   it("不正な入力でもトークンを消費し、枯渇後は 400 ではなく 429 を返す", async () => {

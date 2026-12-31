@@ -16,7 +16,8 @@ export const QUERY_ERROR = `from と budget(${MIN_BUDGET}〜${MAX_BUDGET}) を�
 // Next.js 15 で NextRequest.ip が削除されたので、プロキシのヘッダから取る。
 // x-forwarded-for の先頭はクライアントが送った値がそのまま残るので偽れる。
 // 配信先の Azure Container Apps では、信頼する前段のプロキシ（1段）が
-// 末尾に接続元の IP を足すので、末尾を使う（MDN: X-Forwarded-For）。
+// 末尾に接続元の IP を足すので、末尾を使う（出典は決定 0021）。
+// 前段に CDN などを足すと全員が1つのバケットを共有するので、そのときはここも直す。
 export function clientIp(req: NextRequest): string {
   const forwarded = req.headers
     .get("x-forwarded-for")
